@@ -391,6 +391,7 @@ func decodeN3LifecycleTransaction(notifications []n3Notification, tokenBridge, m
 			if err != nil {
 				return nil, fmt.Errorf("MessageSend metadata: %w", err)
 			}
+			// Stored metadata is unprefixed hex; keep it so, or replays of stored records conflict.
 			evidence, err := n3Evidence(e, n.position, blockHash, txHash, height, timestamp, map[string]string{"metadata": fmt.Sprintf("%x", metadata)})
 			if err != nil {
 				return nil, err

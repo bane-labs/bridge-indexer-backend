@@ -1,5 +1,21 @@
 {
-  "description": "Neo X mainnet MessageSend logs (chain 47763), MessageBridge 0x1212000000000000000000000000000000000009, returned verbatim by eth_getLogs on 2026-11-30 for topic MessageSend(uint256,address,bytes,bytes,bytes32,bytes32). Nonces 1 (message \"Hello from NeoX\") and 4.",
+  "description": "Neo X mainnet MessageSend logs (chain 47763), MessageBridge 0x1212000000000000000000000000000000000009, returned verbatim on 2026-11-30 by the request below. Nonces 1 (message \"Hello from NeoX\") and 4 of the five results are kept.",
+  "endpoint": "https://mainnet-1.rpc.banelabs.org",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "eth_getLogs",
+    "params": [
+      {
+        "address": "0x1212000000000000000000000000000000000009",
+        "fromBlock": "0x480c81",
+        "toBlock": "0x4e0c81",
+        "topics": [
+          "0xb58e5854608b51d6c8c834ee2b19ce2e463f36a9ee7974b8e61accfa553ea9a5"
+        ]
+      }
+    ]
+  },
   "logs": [
     {
       "address": "0x1212000000000000000000000000000000000009",

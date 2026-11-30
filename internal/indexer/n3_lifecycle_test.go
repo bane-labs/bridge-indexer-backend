@@ -161,6 +161,7 @@ func TestN3CheckpointRollbackAndRetry(t *testing.T) {
 	}
 }
 
+// Synthetic notifications.
 func TestN3MessageStoreAndSourceType(t *testing.T) {
 	message, _ := util.Uint160DecodeStringLE(testMessageBridgeHash)
 	metadata, err := stackitem.Serialize(stackitem.NewArray([]stackitem.Item{n3Int(1), n3Int(100), n3Bytes(2, 20)}))
