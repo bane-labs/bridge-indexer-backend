@@ -62,6 +62,7 @@ type chainTrack struct {
 	height       uint64
 	seen         bool
 	progressAt   time.Time
+	behindSince  *time.Time // first evaluation with the tip more than tipLagBlocks ahead
 	failingSince *time.Time
 }
 
@@ -132,7 +133,7 @@ func finish(h *types.OperationalHealth, allPaused bool) {
 		if severityRank[a.Severity] != severityRank[b.Severity] {
 			return severityRank[a.Severity] < severityRank[b.Severity]
 		}
-		return fmt.Sprint(a.Code, a.Chain, a.BridgeType, a.Direction, a.InstanceID) < fmt.Sprint(b.Code, b.Chain, b.BridgeType, b.Direction, b.InstanceID)
+		return fmt.Sprintln(a.Code, a.Chain, a.BridgeType, a.Direction, a.InstanceID) < fmt.Sprintln(b.Code, b.Chain, b.BridgeType, b.Direction, b.InstanceID)
 	})
 	h.IssueCount = len(h.Issues)
 	if len(h.Issues) > maxHealthIssues {
@@ -204,6 +205,16 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		}
 	}
 
+	// Absent destination evidence proves nothing without proven coverage.
+	proven := map[string]bool{}
+	for _, chain := range healthChains {
+		c, err := m.opStore.DestinationCoverage(chain)
+		if err != nil {
+			return nil, err
+		}
+		proven[chain] = c.Proven
+	}
+
 	// Directional sync, reusing the per-instance classification.
 	rows, err := m.sync.ComputeAll()
 	if err != nil {
@@ -238,10 +249,14 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 			}
 			since := t.since
 			issue.Since = &since
-			if indexing[r.DstChain] == "current" {
-				issue.Code, issue.Severity, issue.Message = "relay_delayed", "warning", "The source nonce has stayed ahead of the destination past the relay window."
-			} else {
+			switch {
+			case indexing[r.DstChain] != "current":
 				issue.Code, issue.Severity, issue.Message = "relay_assessment_unavailable", "unknown", "The source nonce is ahead, but the destination chain is not indexed to its tip."
+			case !proven[r.DstChain]:
+				// The latest relay may lie in a destination range that was never indexed or only located (#46).
+				issue.Code, issue.Severity, issue.Message = "relay_assessment_unavailable", "unknown", "The source nonce is ahead, but destination history coverage is not proven."
+			default:
+				issue.Code, issue.Severity, issue.Message = "relay_delayed", "warning", "The source nonce has stayed ahead of the destination past the relay window."
 			}
 			add(isOpen, issue)
 		}
@@ -253,7 +268,6 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 	}
 
 	// Operations.
-	coverage := map[string]datastore.DestinationCoverage{}
 	for i := range h.Bridges {
 		b := &h.Bridges[i]
 		bt := b.BridgeType
@@ -261,7 +275,7 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		if b.Pending, err = m.opStore.CountOperations(datastore.OperationFilter{BridgeType: &bt, Status: &pending}); err != nil {
 			return nil, err
 		}
-		stuck, unverified, err := m.stuck(bt, coverage)
+		stuck, unverified, err := m.stuck(bt, proven)
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +302,7 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 // evidence means the operation awaits a claim or execution and is not
 // stuck; without it, the absence of arrival counts only where destination
 // coverage is proven.
-func (m *OperationalHealthMonitor) stuck(bt types.BridgeType, coverage map[string]datastore.DestinationCoverage) (map[types.Direction]int, map[types.Direction]int, error) {
+func (m *OperationalHealthMonitor) stuck(bt types.BridgeType, proven map[string]bool) (map[types.Direction]int, map[types.Direction]int, error) {
 	status := types.StatusStuck
 	ops, _, err := m.opStore.ListOperations(datastore.OperationFilter{BridgeType: &bt, Status: &status})
 	if err != nil {
@@ -309,14 +323,7 @@ func (m *OperationalHealthMonitor) stuck(bt types.BridgeType, coverage map[strin
 			continue
 		}
 		_, dst := chainsOf(op.Direction)
-		c, ok := coverage[dst]
-		if !ok {
-			if c, err = m.opStore.DestinationCoverage(dst); err != nil {
-				return nil, nil, err
-			}
-			coverage[dst] = c
-		}
-		if c.Proven && identified {
+		if proven[dst] && identified {
 			stuck[op.Direction]++
 		} else {
 			unverified[op.Direction]++
@@ -378,20 +385,28 @@ func (m *OperationalHealthMonitor) chain(ctx context.Context, chain string, now 
 		gap = *tip - indexed
 	}
 	c.Gap = &gap
-	// The stall window starts no earlier than this process: an old
-	// checkpoint after a restart is not a stall yet.
-	ref := progress
-	if m.started.After(ref) {
-		ref = m.started
+	if gap <= tipLagBlocks {
+		t.behindSince = nil
+		c.Indexing = "current" // idle at the tip, however long ago the last block was
+		return c, issues, nil
 	}
-	switch {
-	case gap > 0 && now.Sub(ref) > m.cfg.StallWindow:
+	if t.behindSince == nil {
+		t.behindSince = &now
+	}
+	// The stall window starts at the latest of the last progress, the tip
+	// moving ahead, and this process start (an old checkpoint after a
+	// restart is not a stall yet).
+	ref := progress
+	for _, at := range []time.Time{*t.behindSince, m.started} {
+		if at.After(ref) {
+			ref = at
+		}
+	}
+	if now.Sub(ref) > m.cfg.StallWindow {
 		c.Indexing = "stalled"
-		issues = append(issues, types.HealthIssue{Code: "indexer_stalled", Severity: "critical", Chain: chain, Since: &progress,
+		issues = append(issues, types.HealthIssue{Code: "indexer_stalled", Severity: "critical", Chain: chain, Since: &ref,
 			Message: name + " indexed height has not advanced while the chain tip is ahead."})
-	case gap <= tipLagBlocks:
-		c.Indexing = "current"
-	default:
+	} else {
 		c.Indexing = "catching_up"
 	}
 	return c, issues, nil

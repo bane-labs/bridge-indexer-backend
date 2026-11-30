@@ -87,8 +87,9 @@ type ChainHealth struct {
 	// Last time the indexed height was seen to advance.
 	LastProgressAt *time.Time `json:"lastProgressAt" format:"date-time" extensions:"x-nullable"`
 	// current (idle at the tip, gap of at most one block), catching_up
-	// (behind and advancing), stalled (tip ahead, no progress past the
-	// stall window) or unavailable (no tip or indexed height).
+	// (behind and advancing), stalled (tip more than one block ahead, no
+	// progress past the stall window) or unavailable (no tip or indexed
+	// height).
 	Indexing string `json:"indexing" enums:"current,catching_up,stalled,unavailable"`
 }
 

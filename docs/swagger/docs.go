@@ -375,7 +375,7 @@ const docTemplate = `{
                     "x-nullable": true
                 },
                 "indexing": {
-                    "description": "current (idle at the tip, gap of at most one block), catching_up\n(behind and advancing), stalled (tip ahead, no progress past the\nstall window) or unavailable (no tip or indexed height).",
+                    "description": "current (idle at the tip, gap of at most one block), catching_up\n(behind and advancing), stalled (tip more than one block ahead, no\nprogress past the stall window) or unavailable (no tip or indexed\nheight).",
                     "type": "string",
                     "enum": [
                         "current",

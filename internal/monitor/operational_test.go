@@ -70,6 +70,23 @@ func (f *healthFixture) state(bt types.BridgeType, dir types.Direction, srcToken
 	return id
 }
 
+// proveCoverage records a verified, handed-off recovery of chain through
+// its current checkpoint, so absent destination evidence there is proven.
+func (f *healthFixture) proveCoverage(chain string, through uint64) {
+	f.t.Helper()
+	paths := append(datastore.BaseRecoveryPaths(chain), "transactions", "claims")
+	if err := f.opStore.BeginRecovery(datastore.RecoveryManifest{Chain: chain, WatchedContracts: []string{"bridge"}, ImplementationRanges: []string{"v1"},
+		RequiredPaths: paths, TargetHeight: through, TargetHash: "t", NextHeight: 0}); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.opStore.CommitRecoveryRange(datastore.RecoveryRange{Chain: chain, From: 0, To: through, ToHash: "t", VerifiedPaths: paths}, datastore.RecoveryBatch{}); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.opStore.MarkRecoveryHandoff(chain, 0); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *healthFixture) eval() types.OperationalHealth {
 	f.t.Helper()
 	f.m.Evaluate(context.Background())
@@ -124,6 +141,12 @@ func TestHealthIndexingProgress(t *testing.T) {
 	f := newHealthFixture(t)
 	f.clock = t0.Add(time.Hour) // no progress for an hour, but at the tip
 	expect(t, f.eval(), types.OperationalHealthy)
+
+	// A new block after a long idle period is not a stall: the window
+	// starts when the tip moves ahead.
+	f.tips["neo_x"] = 1202
+	expect(t, f.eval(), types.OperationalHealthy)
+	f.tips["neo_x"] = 1200
 
 	f.tips["neo_x"] = 1300
 	f.indexed("neo_x", 1250, f.clock) // advancing, 50 behind
@@ -223,7 +246,11 @@ func TestHealthRelayWindow(t *testing.T) {
 	if h.Sync.Counts.SourceAhead != 1 || h.Sync.Worst.ByDeltaNonce[0].InstanceID != id || *h.Sync.Worst.ByDeltaNonce[0].DeltaNonce != 3 {
 		t.Fatalf("sync: %+v", h.Sync)
 	}
+	// Past the window, but the latest relay may lie in unproven destination
+	// history: no relay-delay conclusion.
 	f.clock = t0.Add(31 * time.Minute)
+	expect(t, f.eval(), types.OperationalUnknown, "relay_assessment_unavailable")
+	f.proveCoverage("neo_x", 1200)
 	h = f.eval()
 	expect(t, h, types.OperationalDegraded, "relay_delayed")
 	if !h.Issues[0].Since.Equal(t0) {
@@ -268,17 +295,7 @@ func TestHealthStuckClassification(t *testing.T) {
 	}
 
 	// Proven Neo X coverage: the operation without arrival is stuck.
-	paths := append(datastore.BaseRecoveryPaths("neo_x"), "transactions", "claims")
-	if err := f.opStore.BeginRecovery(datastore.RecoveryManifest{Chain: "neo_x", WatchedContracts: []string{"bridge"}, ImplementationRanges: []string{"v1"},
-		RequiredPaths: paths, TargetHeight: 1200, TargetHash: "t", NextHeight: 0}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.opStore.CommitRecoveryRange(datastore.RecoveryRange{Chain: "neo_x", From: 0, To: 1200, ToHash: "t", VerifiedPaths: paths}, datastore.RecoveryBatch{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.opStore.MarkRecoveryHandoff("neo_x", 0); err != nil {
-		t.Fatal(err)
-	}
+	f.proveCoverage("neo_x", 1200)
 	h = f.eval()
 	expect(t, h, types.OperationalDegraded, "operations_stuck")
 	if n := h.Bridges[0]; n.Stuck != 1 || n.StuckUnverified != 0 {
@@ -325,6 +342,7 @@ func TestHealthPrecedenceCapsAndOrdering(t *testing.T) {
 	g := newHealthFixture(t)
 	g.state(types.BridgeTypeNative, types.DirectionDeposit, nil, nil, 8, 5, "0x08", "0x05")
 	g.clock = t0.Add(31 * time.Minute)
+	g.proveCoverage("neo_x", 1200)
 	g.m.relay = map[string]relayTrack{datastore.BuildInstanceID("native", "neo_n3", "neo_x", nil, nil): {since: t0, dstNonce: 5}}
 	g.tipErr["neo_n3"] = errors.New("down")
 	expect(t, g.eval(), types.OperationalDegraded, "relay_delayed", "tip_unavailable")

@@ -90,8 +90,9 @@ definitions:
       indexing:
         description: |-
           current (idle at the tip, gap of at most one block), catching_up
-          (behind and advancing), stalled (tip ahead, no progress past the
-          stall window) or unavailable (no tip or indexed height).
+          (behind and advancing), stalled (tip more than one block ahead, no
+          progress past the stall window) or unavailable (no tip or indexed
+          height).
         enum:
         - current
         - catching_up
