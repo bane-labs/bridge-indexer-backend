@@ -143,6 +143,21 @@ func (r *Recoverer) requireMainnet(ctx context.Context) error {
 	return nil
 }
 
+// Handoff records that live indexing takes over at the verified recovery
+// target, which lets the API publish negative conclusions (not settled, not
+// executed) for this destination chain. It requires a handoff-ready status
+// on mainnet and a replay that started at the bridge deployment.
+func (r *Recoverer) Handoff(ctx context.Context) (*datastore.RecoveryManifest, error) {
+	if err := r.requireMainnet(ctx); err != nil {
+		return nil, err
+	}
+	deploy := neoxBridgeDeployHeight
+	if r.n3 != nil {
+		deploy = n3BridgeDeployedAt
+	}
+	return r.opStore.MarkRecoveryHandoff(r.chain, deploy)
+}
+
 // Chain returns the chain this recoverer replays.
 func (r *Recoverer) Chain() string { return r.chain }
 
