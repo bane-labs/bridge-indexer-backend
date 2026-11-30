@@ -28,6 +28,13 @@ func TestPauseDirectionsAndObservation(t *testing.T) {
 	if p := d.Paused(types.BridgeTypeMessage, types.DirectionDeposit); p == nil || !*p {
 		t.Fatalf("executing pause: %v", p)
 	}
+	// A bridge-wide withdrawal pause covers native and token withdrawals.
+	d.UpdatePause("", true, "withdrawals")
+	for _, bt := range []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken} {
+		if p := d.Paused(bt, types.DirectionWithdrawal); p == nil || !*p || d.Paused(bt, types.DirectionDeposit) != nil {
+			t.Fatalf("%s withdrawal pause: %v", bt, p)
+		}
+	}
 	// A bridge-wide event without a bridge type covers native and token.
 	d.UpdatePause("", false, "all")
 	for _, bt := range []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken} {

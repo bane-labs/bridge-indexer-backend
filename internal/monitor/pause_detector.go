@@ -62,6 +62,9 @@ func (d *PauseDetector) UpdatePause(bridgeType types.BridgeType, paused bool, sc
 			d.state.TokenDepositsPaused = paused
 		case types.BridgeTypeMessage:
 			d.state.MessageDepositsPaused = paused
+		default:
+			d.state.NativeDepositsPaused = paused
+			d.state.TokenDepositsPaused = paused
 		}
 	case "withdrawals":
 		switch bridgeType {
@@ -71,6 +74,9 @@ func (d *PauseDetector) UpdatePause(bridgeType types.BridgeType, paused bool, sc
 			d.state.TokenWithdrawalsPaused = paused
 		case types.BridgeTypeMessage:
 			d.state.MessageWithdrawalsPaused = paused
+		default: // Neo X Bridge WithdrawalPause covers native and token
+			d.state.NativeWithdrawalsPaused = paused
+			d.state.TokenWithdrawalsPaused = paused
 		}
 	// Neo X MessageBridge: pauseSending gates sending from Neo X (Neo X to N3,
 	// withdrawals); pauseExecuting gates executing messages relayed to Neo X
