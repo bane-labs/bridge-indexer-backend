@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
+	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
@@ -120,5 +123,82 @@ func TestNeoXMessagePayloadThroughAPI(t *testing.T) {
 	}
 	if !sameHash(got["source_tx_hash"].(string), l.TxHash.Hex()) || got["status"] == nil {
 		t.Fatalf("legacy fields: %v", got)
+	}
+}
+
+// Recorded mainnet N3 MessageSend (docs/fixtures/n3-message-send.json),
+// decoded by the live N3 path (decodeN3Executions with mainnet version
+// rules), committed by the live N3 checkpoint writer twice (retry), and
+// served by the API. The message item's bytes are compared to the raw
+// recorded notification independently of the decoder.
+func TestN3MessagePayloadFromRecordedMessageSend(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/fixtures/n3-message-send.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Block struct {
+			Hash  string `json:"hash"`
+			Index uint32 `json:"index"`
+			Time  int64  `json:"time"`
+		} `json:"block"`
+		ApplicationLog result.ApplicationLog `json:"applicationlog"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	var want []byte
+	for _, ex := range fixture.ApplicationLog.Executions {
+		for _, ev := range ex.Events {
+			if ev.Name == "MessageSend" {
+				want, err = ev.Item.Value().([]stackitem.Item)[2].TryBytes()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if !bytes.Equal(want, []byte{0x20, 0x00}) {
+		t.Fatalf("recorded message item: %x", want)
+	}
+
+	store, opStore := openRecoveryStore(t)
+	proc, err := NewN3EventProcessor(opStore, testNeoXBridgeHash, testMessageBridgeHash, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := NewN3Indexer(nil, store, opStore, nil, proc, []string{testNeoXBridgeHash, testMessageBridgeHash}, 0, 1, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.network = mainnetN3Network
+	txHash := fixture.ApplicationLog.Container.StringLE()
+	ops, obs, err := idx.decodeN3Executions(fixture.ApplicationLog.Executions, fixture.Block.Index, strings.TrimPrefix(fixture.Block.Hash, "0x"), txHash, time.UnixMilli(fixture.Block.Time))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload *datastore.LifecycleObservation
+	for i := range obs {
+		if obs[i].Fact == datastore.FactMessagePayload {
+			payload = &obs[i]
+		}
+	}
+	if len(ops) != 1 || payload == nil || payload.Identity != (datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 1}) ||
+		payload.Evidence.Chain != "neo_n3" || payload.Evidence.TxHash != txHash || payload.Evidence.BlockHeight != uint64(fixture.Block.Index) {
+		t.Fatalf("decoded: ops %+v obs %+v", ops, obs)
+	}
+	if got, err := datastore.MessagePayloadBytes(&payload.Evidence); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("payload %x (%v), recorded %x", got, err, want)
+	}
+	for i := 0; i < 2; i++ {
+		state := &types.IndexerState{Chain: "neo_n3", LastBlockHeight: uint64(fixture.Block.Index) + uint64(i)}
+		if err := store.SaveN3LifecycleCheckpoint(state, ops, nil, obs); err != nil {
+			t.Fatalf("checkpoint %d: %v", i, err)
+		}
+	}
+	got := pick(t, serveOperations(t, store, opStore, 1), types.BridgeTypeMessage, types.DirectionDeposit)
+	msg := got["message"].(map[string]any)
+	if msg["raw_hex"] != "0x2000" || msg["metadata_source"] != "source" || msg["metadata_hex"] == msg["raw_hex"] {
+		t.Fatalf("message: %v", msg)
 	}
 }
