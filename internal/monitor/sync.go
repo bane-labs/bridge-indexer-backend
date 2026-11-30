@@ -49,6 +49,7 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 		SrcToken:   state.SrcToken,
 		DstToken:   state.DstToken,
 	}
+	out.AmountFormat = types.AmountFormatFor(state.BridgeType, state.SrcChain, state.SrcToken, state.DstToken)
 
 	if src := state.SourceState; src != nil {
 		out.SrcNonce = &src.Nonce

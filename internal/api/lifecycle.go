@@ -39,6 +39,9 @@ type Operation struct {
 	ExecutionTxHash *string `json:"execution_tx_hash,omitempty" extensions:"x-nullable"`
 	// Present for message operations.
 	Message *MessageInfo `json:"message,omitempty"`
+	// How to render the raw amount. Absent: unknown (messages, unlisted or
+	// incomplete token pairs).
+	AmountFormat *types.AmountFormat `json:"amount_format,omitempty"`
 	// Evidence behind the projection.
 	Lifecycle LifecycleInfo `json:"lifecycle"`
 
@@ -187,7 +190,7 @@ func (p *projector) coverageOf(chain string) (datastore.DestinationCoverage, err
 func strPtr(s string) *string { return &s }
 
 func (p *projector) project(op types.BridgeOperation) (Operation, error) {
-	out := Operation{BridgeOperation: op}
+	out := Operation{BridgeOperation: op, AmountFormat: types.AmountFormatFor(op.BridgeType, op.SourceChain, op.TokenContract, op.DestTokenContract)}
 	l, identified, err := p.opStore.LifecycleForOperation(&op)
 	if err != nil {
 		return out, err
