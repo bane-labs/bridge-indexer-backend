@@ -303,8 +303,10 @@ func derefString(s *string) string {
 }
 
 // messageInfo reads the message type and metadata from the source
-// MessageSend evidence, or else from the destination Store event, which
-// carries the same metadata bytes.
+// MessageSend evidence, or else from the destination Store event. Store
+// metadata is relayer-encoded, but the destination contract acts on its type
+// (only executable messages can execute), so the type is authoritative; its
+// sender byte order is not, and is dropped below.
 func messageInfo(l *datastore.OperationLifecycle) *MessageInfo {
 	info := &MessageInfo{}
 	var raw, chain string
