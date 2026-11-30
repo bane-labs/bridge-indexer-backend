@@ -61,7 +61,7 @@ type MessageInfo struct {
 // MessageMetadata is the decoded AMB message metadata.
 type MessageMetadata struct {
 	Timestamp *uint64 `json:"timestamp,omitempty"` // seconds, as set by the sender's chain
-	Sender    string  `json:"sender,omitempty"`    // Neo X address or N3 script hash (LE)
+	Sender    string  `json:"sender,omitempty"`    // Neo X address or N3 script hash (LE); only from source MessageSend metadata
 	// Executable messages: whether the execution result is sent back.
 	StoreResult *bool `json:"store_result,omitempty"`
 	// Result messages: the nonce of the message the result belongs to.
@@ -71,11 +71,16 @@ type MessageMetadata struct {
 // LifecycleInfo exposes the independent positive observations and the
 // coverage that negative conclusions require.
 type LifecycleInfo struct {
-	Settlement   *Evidence `json:"settlement"`
-	Distribution *Evidence `json:"distribution"`
-	Claimable    *Evidence `json:"claimable"`
-	Claim        *Evidence `json:"claim"`
-	Execution    *Evidence `json:"execution"`
+	// Destination arrival (relay) observation, or null.
+	Settlement *Evidence `json:"settlement" extensions:"x-nullable"`
+	// Distribution in the relay transaction, or null.
+	Distribution *Evidence `json:"distribution" extensions:"x-nullable"`
+	// Claimable outcome of the arrival, or null.
+	Claimable *Evidence `json:"claimable" extensions:"x-nullable"`
+	// Later successful claim, or null.
+	Claim *Evidence `json:"claim" extensions:"x-nullable"`
+	// Committed message execution with its result, or null.
+	Execution *Evidence `json:"execution" extensions:"x-nullable"`
 	// Destination-chain coverage: negative conclusions are published only
 	// when proven.
 	Coverage datastore.DestinationCoverage `json:"coverage"`
@@ -153,6 +158,8 @@ type projector struct {
 	coverage map[string]*datastore.DestinationCoverage
 	n3Claims []datastore.UnresolvedN3TokenClaim // read once per request, on first need
 	n3Read   bool
+	neoxGaps []datastore.NeoXClaimTraceGap // read once per request, on first need
+	gapsRead bool
 }
 
 func (p *projector) coverageOf(chain string) (datastore.DestinationCoverage, error) {
@@ -171,7 +178,7 @@ func strPtr(s string) *string { return &s }
 
 func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	out := Operation{BridgeOperation: op}
-	l, err := p.opStore.LifecycleForOperation(&op)
+	l, identified, err := p.opStore.LifecycleForOperation(&op)
 	if err != nil {
 		return out, err
 	}
@@ -181,6 +188,10 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	cov, err := p.coverageOf(destinationChain(op.Direction))
 	if err != nil {
 		return out, err
+	}
+	if !identified {
+		// Evidence may exist under the real token pair: absence proves nothing.
+		cov = datastore.DestinationCoverage{Chain: cov.Chain, Reason: "operation has no lifecycle identity (token pair missing)"}
 	}
 	out.Lifecycle = LifecycleInfo{Settlement: evidenceView(l.Settlement), Distribution: evidenceView(l.Distribution), Claimable: evidenceView(l.Claimable),
 		Claim: evidenceView(l.Claim), Execution: evidenceView(l.Execution), Coverage: cov, Unknown: []string{}}
@@ -254,9 +265,17 @@ func (p *projector) claimCoverage(op types.BridgeOperation, l *datastore.Operati
 		if op.BridgeType != types.BridgeTypeToken {
 			return true, nil // native claims emit NativeClaim / GasClaim
 		}
-		gaps, err := p.store.NeoXClaimCoverageGaps(h, cov.ProvenThrough)
-		if err != nil || len(gaps) > 0 {
-			return false, err
+		if !p.gapsRead {
+			gaps, err := p.store.ListNeoXClaimTraceGaps()
+			if err != nil {
+				return false, err
+			}
+			p.neoxGaps, p.gapsRead = gaps, true
+		}
+		for _, g := range p.neoxGaps {
+			if g.FromHeight <= cov.ProvenThrough && g.ToHeight >= h {
+				return false, nil
+			}
 		}
 		id := datastore.OperationIdentity{BridgeType: op.BridgeType, Direction: op.Direction, Nonce: op.Nonce,
 			SourceToken: derefString(op.TokenContract), DestinationToken: derefString(op.DestTokenContract)}
@@ -318,6 +337,11 @@ func messageInfo(l *datastore.OperationLifecycle) *MessageInfo {
 		typ, md = decodeEVMMetadata(b)
 	} else {
 		typ, md = decodeN3Metadata(b)
+	}
+	if md != nil && info.MetadataSource != "source" {
+		// Destination Store metadata was re-encoded off-chain by the relayer;
+		// the sender's byte order there is unverified.
+		md.Sender = ""
 	}
 	info.Metadata = md
 	if info.Type == nil && typ != "" {

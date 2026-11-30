@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
@@ -383,6 +384,18 @@ func TestProjectionNegativesFollowCoverage(t *testing.T) {
 	if u := unknown(after); len(u) != 0 {
 		t.Fatalf("unknown %v", u)
 	}
+	// A token record without its pair has no lifecycle identity: its evidence
+	// may exist under the real pair, so coverage proves nothing for it.
+	pairless := &types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionWithdrawal, Nonce: 4, SourceChain: "neo_x", DestinationChain: "neo_n3",
+		SourceTxHash: "src-pairless", Timestamp: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), Status: types.StatusPending}
+	if err := g.opStore.SaveOperation(pairless); err != nil {
+		t.Fatal(err)
+	}
+	p := find(t, g.get(4), types.BridgeTypeToken, types.DirectionWithdrawal, "")
+	absent(t, p, "settlementStatus", "executionStatus")
+	if c := p["lifecycle"].(map[string]any)["coverage"].(map[string]any); c["proven"] != false {
+		t.Fatalf("pair-less coverage: %v", c)
+	}
 	// Coverage on the other chain does not prove a Neo X destination.
 	g.op(types.BridgeTypeNative, types.DirectionDeposit, 4, "", "", types.StatusPending)
 	absent(t, find(t, g.get(4), types.BridgeTypeNative, types.DirectionDeposit, ""), "settlementStatus")
@@ -402,6 +415,32 @@ func TestProjectionDirectionAndTokenPairIsolation(t *testing.T) {
 	}
 	absent(t, find(t, ops, types.BridgeTypeToken, types.DirectionDeposit, "b1"), "settlementStatus")
 	absent(t, find(t, ops, types.BridgeTypeNative, types.DirectionWithdrawal, ""), "settlementStatus")
+}
+
+// N3 StdLib-serialized metadata (synthetic items) decodes to type,
+// timestamp, LE script hash and storeResult / related nonce.
+func TestN3MetadataDecoding(t *testing.T) {
+	sender := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+	ser := func(items ...stackitem.Item) []byte {
+		b, err := stackitem.Serialize(stackitem.NewArray(items))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	typ, m := decodeN3Metadata(ser(stackitem.Make(0), stackitem.Make(1_700_000_000), stackitem.NewByteArray(sender), stackitem.NewBool(true)))
+	if typ != "execute" || *m.Timestamp != 1_700_000_000 || m.Sender != "14131211100f0e0d0c0b0a090807060504030201" || !*m.StoreResult {
+		t.Fatalf("executable %s %+v", typ, m)
+	}
+	if typ, m := decodeN3Metadata(ser(stackitem.Make(1), stackitem.Make(5), stackitem.NewByteArray(sender))); typ != "store" || m.StoreResult != nil || m.RelatedMessageNonce != nil {
+		t.Fatalf("store %s %+v", typ, m)
+	}
+	if typ, m := decodeN3Metadata(ser(stackitem.Make(2), stackitem.Make(5), stackitem.NewByteArray(sender), stackitem.Make(42))); typ != "return" || *m.RelatedMessageNonce != "42" {
+		t.Fatalf("result %s %+v", typ, m)
+	}
+	if typ, m := decodeN3Metadata(ser(stackitem.Make(3), stackitem.Make(5), stackitem.NewByteArray(sender))); typ != "" || m != nil {
+		t.Fatal("invalid type accepted")
+	}
 }
 
 // Neo X ABI metadata (synthetic bytes) decodes to type, timestamp, sender

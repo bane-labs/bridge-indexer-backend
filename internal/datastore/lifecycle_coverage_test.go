@@ -49,6 +49,16 @@ func TestDestinationCoverageNeedsHandoff(t *testing.T) {
 	if c, _ := os.DestinationCoverage("neo_n3"); c.Proven {
 		t.Fatalf("N3 coverage leaked from Neo X: %+v", c)
 	}
+	// A live start without a checkpoint may not skip blocks after the handoff.
+	if err := s.CheckLiveStart("neo_x", 101); err == nil {
+		t.Fatal("live start skipping blocks after the handoff accepted")
+	}
+	if err := s.CheckLiveStart("neo_x", 100); err != nil {
+		t.Fatalf("contiguous live start: %v", err)
+	}
+	if err := s.CheckLiveStart("neo_n3", 5000); err != nil {
+		t.Fatalf("chain without handoff: %v", err)
+	}
 }
 
 func TestHandoffRequiresReplayFromDeployment(t *testing.T) {
@@ -73,23 +83,23 @@ func TestLifecycleForOperationUsesExactIdentity(t *testing.T) {
 	os := NewOperationStore(newTestStore(t), nil)
 	a, b := "aa", "bb"
 	op := &types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionDeposit, Nonce: 5, TokenContract: &a, DestTokenContract: &b}
-	if l, err := os.LifecycleForOperation(op); l != nil || err != nil {
-		t.Fatalf("no evidence: %+v %v", l, err)
+	if l, ok, err := os.LifecycleForOperation(op); l != nil || !ok || err != nil {
+		t.Fatalf("no evidence: %+v %t %v", l, ok, err)
 	}
 	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{tokenID(types.DirectionDeposit, 5, "0xAA", "0xBB"), FactSettlement, lifecycleEvidence("neo_x", "relay", 7), ""}}); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := os.LifecycleForOperation(op); err != nil || l.Settlement == nil {
+	if l, _, err := os.LifecycleForOperation(op); err != nil || l.Settlement == nil {
 		t.Fatalf("normalized pair: %+v %v", l, err)
 	}
 	other := *op
 	other.Direction = types.DirectionWithdrawal
-	if l, _ := os.LifecycleForOperation(&other); l != nil {
+	if l, _, _ := os.LifecycleForOperation(&other); l != nil {
 		t.Fatal("direction mixed")
 	}
 	missing := *op
 	missing.DestTokenContract = nil
-	if l, err := os.LifecycleForOperation(&missing); l != nil || err != nil {
-		t.Fatalf("legacy record without a token pair: %+v %v", l, err)
+	if l, ok, err := os.LifecycleForOperation(&missing); l != nil || ok || err != nil {
+		t.Fatalf("legacy record without a token pair: %+v %t %v", l, ok, err)
 	}
 }

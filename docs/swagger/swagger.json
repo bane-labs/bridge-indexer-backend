@@ -266,6 +266,10 @@
                 "chain": {
                     "type": "string"
                 },
+                "index_trusted": {
+                    "description": "Part of the recovered interval was located through the N3 event filter\nplugin's index rather than scanned (docs: N3 event filter plugin).",
+                    "type": "boolean"
+                },
                 "proven": {
                     "type": "boolean"
                 },
@@ -581,10 +585,22 @@
             "type": "object",
             "properties": {
                 "claim": {
-                    "$ref": "#/definitions/internal_api.Evidence"
+                    "description": "Later successful claim, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.Evidence"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "claimable": {
-                    "$ref": "#/definitions/internal_api.Evidence"
+                    "description": "Claimable outcome of the arrival, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.Evidence"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "coverage": {
                     "description": "Destination-chain coverage: negative conclusions are published only\nwhen proven.",
@@ -595,13 +611,31 @@
                     ]
                 },
                 "distribution": {
-                    "$ref": "#/definitions/internal_api.Evidence"
+                    "description": "Distribution in the relay transaction, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.Evidence"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "execution": {
-                    "$ref": "#/definitions/internal_api.Evidence"
+                    "description": "Committed message execution with its result, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.Evidence"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "settlement": {
-                    "$ref": "#/definitions/internal_api.Evidence"
+                    "description": "Destination arrival (relay) observation, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.Evidence"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "unknown": {
                     "description": "Projection fields that are absent because they are unknown.",
@@ -650,7 +684,7 @@
                     "type": "string"
                 },
                 "sender": {
-                    "description": "Neo X address or N3 script hash (LE)",
+                    "description": "Neo X address or N3 script hash (LE); only from source MessageSend metadata",
                     "type": "string"
                 },
                 "store_result": {

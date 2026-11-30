@@ -110,6 +110,8 @@ func TestLifecycleAPIOverRecordedMainnetEvidence(t *testing.T) {
 
 	t.Run("distribution to a stuck legacy record (NEO withdrawal 11)", func(t *testing.T) {
 		store, opStore := openRecoveryStore(t)
+		// Synthesized legacy source record (stuck), not chain evidence; its
+		// token pair is the one recorded in the N3 evidence.
 		stuck := &types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionWithdrawal, Nonce: 11, SourceChain: "neo_x", DestinationChain: "neo_n3",
 			TokenContract: &neoWithdrawal11.SourceToken, DestTokenContract: &neoWithdrawal11.DestinationToken, Status: types.StatusStuck}
 		if err := opStore.SaveOperation(stuck); err != nil {
@@ -124,10 +126,8 @@ func TestLifecycleAPIOverRecordedMainnetEvidence(t *testing.T) {
 
 	t.Run("executable message relayed, awaiting execution (message 15)", func(t *testing.T) {
 		store, opStore := openRecoveryStore(t)
-		if err := opStore.SaveOperation(&types.BridgeOperation{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionWithdrawal, Nonce: 15,
-			SourceChain: "neo_x", DestinationChain: "neo_n3", Status: types.StatusPending}); err != nil {
-			t.Fatal(err)
-		}
+		synthesizedSource(t, opStore, types.BridgeOperation{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionWithdrawal, Nonce: 15,
+			SourceChain: "neo_x", DestinationChain: "neo_n3"})
 		replayRecoveryCase(t, f, "message_withdrawal_15_n3", store, opStore)
 		op := pick(t, serveOperations(t, store, opStore, 15), types.BridgeTypeMessage, types.DirectionWithdrawal)
 		if op["settlementStatus"] != "settled" || !sameHash(op["settlement_tx_hash"].(string), "def33b868178c301b2f2ebd874e45f12e89a911b0aca4fc29828d3808528924e") {
@@ -135,8 +135,11 @@ func TestLifecycleAPIOverRecordedMainnetEvidence(t *testing.T) {
 		}
 		msg := op["message"].(map[string]any)
 		md := msg["metadata"].(map[string]any)
-		if msg["type"] != "execute" || msg["metadata_source"] != "destination_store" || !strings.HasPrefix(msg["metadata_hex"].(string), "0x4004") || md["sender"] == "" || md["timestamp"] == nil {
+		if msg["type"] != "execute" || msg["metadata_source"] != "destination_store" || !strings.HasPrefix(msg["metadata_hex"].(string), "0x4004") || md["timestamp"] == nil {
 			t.Fatalf("message: %v", msg)
+		}
+		if _, ok := md["sender"]; ok {
+			t.Fatalf("sender published from relayer-encoded Store metadata: %v", md)
 		}
 		if _, ok := op["executionStatus"]; ok {
 			t.Fatalf("execution outcome published without coverage: %v", op)

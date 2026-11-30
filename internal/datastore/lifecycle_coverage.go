@@ -65,8 +65,11 @@ func (os *OperationStore) MarkRecoveryHandoff(chain string, deployHeight uint64)
 type DestinationCoverage struct {
 	Chain         string `json:"chain"`
 	Proven        bool   `json:"proven"`
-	ProvenThrough uint64 `json:"proven_through,omitempty"`
-	Reason        string `json:"reason,omitempty"`
+	ProvenThrough uint64 `json:"proven_through"`
+	// Part of the recovered interval was located through the N3 event filter
+	// plugin's index rather than scanned (docs: N3 event filter plugin).
+	IndexTrusted bool   `json:"index_trusted,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 // DestinationCoverage reads the manifest and live checkpoint of chain.
@@ -96,24 +99,43 @@ func (os *OperationStore) DestinationCoverage(chain string) (DestinationCoverage
 		c.Reason = "live checkpoint is behind the recovery handoff"
 		return c, nil
 	}
-	c.Proven, c.ProvenThrough = true, live.LastBlockHeight
+	c.Proven, c.ProvenThrough, c.IndexTrusted = true, live.LastBlockHeight, m.LocatedBlocks > 0
 	return c, nil
 }
 
+// CheckLiveStart refuses a live indexer start without a checkpoint at a
+// height that would skip blocks after a recovery handoff: coverage is
+// proven only while live indexing continues contiguously from the handoff.
+func (s *Store) CheckLiveStart(chain string, start uint64) error {
+	var m RecoveryManifest
+	err := s.Get(recoveryPrefix+chain, &m)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	if m.HandedOffAt != nil && start > *m.HandedOffAt+1 {
+		return fmt.Errorf("%s: no live checkpoint and start block %d would skip blocks after the recovery handoff at %d; start at or below %d", chain, start, *m.HandedOffAt, *m.HandedOffAt+1)
+	}
+	return nil
+}
+
 // LifecycleForOperation returns the lifecycle evidence of a legacy operation
-// record, keyed by its direction and exact token pair. Nil: no evidence. A
-// legacy token record without both token contracts has no lifecycle
-// identity and therefore no evidence.
-func (os *OperationStore) LifecycleForOperation(op *types.BridgeOperation) (*OperationLifecycle, error) {
+// record, keyed by its direction and exact token pair. Nil: no evidence.
+// identified is false when the record has no lifecycle identity (a legacy
+// token record without both token contracts): its evidence, if any, cannot
+// be found, so absence proves nothing.
+func (os *OperationStore) LifecycleForOperation(op *types.BridgeOperation) (l *OperationLifecycle, identified bool, err error) {
 	id := identityForOperation(op)
 	if _, err := id.key(); err != nil {
-		return nil, nil
+		return nil, false, nil
 	}
-	l, err := os.GetLifecycle(id)
+	l, err = os.GetLifecycle(id)
 	if errors.Is(err, ErrNotFound) {
-		return nil, nil
+		return nil, true, nil
 	}
-	return l, err
+	return l, true, err
 }
 
 // NeoXTokenClaimUnresolved reports an unresolved claim record for id.
