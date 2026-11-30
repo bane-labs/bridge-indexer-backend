@@ -86,6 +86,13 @@ named chain. The live checkpoint is never changed. See docs/operation-lifecycle.
 	run.Flags().Uint64Var(&recoverFlags.located, "located-batch", 10000, "neo_n3 with --event-filter: blocks per range located through the plugin")
 	run.Flags().IntVar(&recoverFlags.conc, "concurrency", 1, "neo_x: parallel block fetches per range; raise only for a dedicated node (public nodes rate-limit)")
 
+	handoff := &cobra.Command{
+		Use:   "handoff",
+		Short: "Record that live indexing takes over at the verified target (run just before restarting the server)",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return withRecoverer(cmd, runRecoverHandoff) },
+	}
+	chainFlag(handoff)
+
 	claims := &cobra.Command{
 		Use:   "claims",
 		Short: "neo_x: reconcile silent token claims through the committed height from contract state",
@@ -101,7 +108,7 @@ named chain. The live checkpoint is never changed. See docs/operation-lifecycle.
 	status.Flags().StringVar(&recoverFlags.chain, "chain", "", "neo_x or neo_n3 (default both)")
 	status.Flags().BoolVar(&recoverFlags.json, "json", false, "print JSON")
 
-	cmd.AddCommand(begin, extend, run, claims, status)
+	cmd.AddCommand(begin, extend, run, claims, handoff, status)
 	return cmd
 }
 
@@ -249,6 +256,18 @@ func runRecoverRun(e *recoverEnv) error {
 	return printRecoveryStatus(e.opStore, recoverFlags.chain)
 }
 
+func runRecoverHandoff(e *recoverEnv) error {
+	m, err := e.rec.Handoff(e.ctx)
+	if err != nil {
+		return err
+	}
+	e.logger.Info("Recovery handed off to live indexing", "chain", m.Chain, "handed_off_at", *m.HandedOffAt, "index_trusted", m.LocatedBlocks > 0)
+	if m.LocatedBlocks > 0 {
+		e.logger.Warn("Negative API conclusions for this chain now rest on the event filter plugin index for located blocks", "located_blocks", m.LocatedBlocks)
+	}
+	return printRecoveryStatus(e.opStore, recoverFlags.chain)
+}
+
 func runRecoverClaims(e *recoverEnv) error {
 	summary, err := e.rec.ReconcileClaims(e.ctx)
 	if err != nil {
@@ -318,6 +337,9 @@ func printRecoveryStatus(opStore *datastore.OperationStore, chain string) error 
 		complete += " (index-trusted)"
 	}
 	fmt.Printf("  contiguous %t, complete %s, handoff ready %t\n", st.Contiguous, complete, st.HandoffReady)
+	if m.HandedOffAt != nil {
+		fmt.Printf("  handed off to live indexing at %d on %s\n", *m.HandedOffAt, m.HandedOffOn.Format(time.RFC3339))
+	}
 	for _, reason := range st.Blocking {
 		fmt.Printf("  blocking: %s\n", reason)
 	}

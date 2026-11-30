@@ -48,6 +48,12 @@ type RecoveryManifest struct {
 	LocatedBlocks uint64 `json:"located_blocks,omitempty"`
 	// Claims is the last Neo X claim reconciliation, if any.
 	Claims *ClaimReconciliationSummary `json:"claims,omitempty"`
+	// HandedOffAt is the target at which live indexing took over (recorded by
+	// MarkRecoveryHandoff). From then on live indexing extends the verified
+	// interval contiguously, which is what lets negative conclusions be
+	// published. Nil: coverage is not proven.
+	HandedOffAt *uint64    `json:"handed_off_at,omitempty"`
+	HandedOffOn *time.Time `json:"handed_off_on,omitempty"`
 }
 
 // baseRecoveryPaths are the evidence paths every committed range must have
@@ -172,6 +178,9 @@ func (os *OperationStore) ExtendRecoveryTarget(chain string, height uint64, hash
 		if err != nil {
 			return err
 		}
+		if m.HandedOffAt != nil {
+			return errors.New("recovery was handed off to live indexing; it cannot be extended")
+		}
 		switch {
 		case height == m.TargetHeight && hash == m.TargetHash:
 			return nil
@@ -274,6 +283,8 @@ func (os *OperationStore) RecoveryStatus(chain string) (*RecoveryStatus, error) 
 		h := live.LastBlockHeight
 		st.LiveCheckpoint = &h
 		switch {
+		case m.HandedOffAt != nil:
+			// Handed off: live indexing extends the interval; nothing to extend.
 		case h > m.TargetHeight:
 			st.Blocking = append(st.Blocking, fmt.Sprintf("live checkpoint %d is beyond target %d; extend the target to the checkpoint", h, m.TargetHeight))
 		case h < m.TargetHeight:

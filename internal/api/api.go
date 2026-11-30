@@ -22,8 +22,8 @@ type IndexerStateResponse struct {
 
 // OperationsResponse represents the paginated operations list response.
 type OperationsResponse struct {
-	Operations []types.BridgeOperation `json:"operations"`
-	Total      int                     `json:"total"`
+	Operations []Operation `json:"operations"`
+	Total      int         `json:"total"`
 }
 
 // ErrorResponse represents an API error response.
@@ -47,6 +47,11 @@ func NewHandler(
 	symbols *tokensymbol.Resolver,
 ) *Handler {
 	return &Handler{store: store, opStore: opStore, health: health, sync: sync, symbols: symbols}
+}
+
+// projector reads lifecycle evidence for one request's operations.
+func (h *Handler) projector() *projector {
+	return &projector{store: h.store, opStore: h.opStore, coverage: map[string]*datastore.DestinationCoverage{}}
 }
 
 func RegisterRoutes(e *echo.Echo, h *Handler) {
@@ -133,7 +138,12 @@ func (h *Handler) GetIndexerState(c echo.Context) error {
 
 // GetOperations godoc
 // @Summary      List bridge operations
-// @Description  Returns bridge operations with optional filtering by type, direction, status, and pagination
+// @Description  Returns bridge operations with optional filtering by type, direction, status, and pagination.
+// @Description  Each operation keeps every legacy field and adds the lifecycle projection: settlementStatus,
+// @Description  settledAt, settlement_tx_hash, executionStatus, execution_tx_hash, message and lifecycle.
+// @Description  A projection field is present only when verified evidence or proven coverage establishes it;
+// @Description  absent means unknown (listed in lifecycle.unknown). executionStatus is null when execution
+// @Description  does not apply (store and result messages).
 // @Tags         operations
 // @Produce      json
 // @Param        bridge_type  query  string  false  "Filter by bridge type"   Enums(native, token, message)
@@ -174,20 +184,22 @@ func (h *Handler) GetOperations(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
+	projected, err := h.projector().projectAll(ops)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"operations": ops,
-		"total":      total,
-	})
+	return c.JSON(http.StatusOK, OperationsResponse{Operations: projected, Total: total})
 }
 
 // GetOperationByNonce godoc
 // @Summary      Get operations by nonce
-// @Description  Returns all bridge operations matching the given nonce across all bridge types and directions
+// @Description  Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,
+// @Description  each with the lifecycle projection described for GET /operations.
 // @Tags         operations
 // @Produce      json
 // @Param        nonce  path  int  true  "Operation nonce"
-// @Success      200  {array}   types.BridgeOperation
+// @Success      200  {array}   Operation
 // @Failure      400  {object}  ErrorResponse
 // @Failure      404  {object}  ErrorResponse
 // @Router       /operations/{nonce} [get]
@@ -206,8 +218,12 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 	if len(results) == 0 {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "no operations found for nonce"})
 	}
+	projected, err := h.projector().projectAll(results)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
 
-	return c.JSON(http.StatusOK, results)
+	return c.JSON(http.StatusOK, projected)
 }
 
 // GetSyncInstances godoc
