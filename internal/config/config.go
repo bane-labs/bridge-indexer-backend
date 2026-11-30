@@ -46,6 +46,10 @@ type rawConfig struct {
 	NeoXRPCCallIntervalMs        int    `mapstructure:"NEOX_RPC_CALL_INTERVAL_MS"`
 	BlockCacheDir                string `mapstructure:"BLOCK_CACHE_DIR"`
 	AutoBackfillEnabled          bool   `mapstructure:"AUTO_BACKFILL_ENABLED"`
+	HealthCheckIntervalSeconds   int    `mapstructure:"HEALTH_CHECK_INTERVAL_SECONDS"`
+	HealthRPCFailureSeconds      int    `mapstructure:"HEALTH_RPC_FAILURE_WINDOW_SECONDS"`
+	HealthStallSeconds           int    `mapstructure:"HEALTH_STALL_WINDOW_SECONDS"`
+	HealthRelayMinutes           int    `mapstructure:"HEALTH_RELAY_WINDOW_MINUTES"`
 }
 
 type Config struct {
@@ -80,6 +84,10 @@ type Config struct {
 	NeoXRPCCallInterval   time.Duration
 	BlockCacheDir         string
 	AutoBackfillEnabled   bool
+	HealthCheckInterval   time.Duration // GET /health snapshot schedule
+	HealthRPCFailure      time.Duration // chain tip RPC failing this long is unhealthy
+	HealthStall           time.Duration // tip ahead and no indexing progress this long is unhealthy
+	HealthRelay           time.Duration // source nonce ahead this long is degraded
 }
 
 // envKeys lists all environment variable names. Used by BindEnv so that
@@ -116,6 +124,10 @@ var envKeys = []string{
 	"NEOX_RPC_CALL_INTERVAL_MS",
 	"BLOCK_CACHE_DIR",
 	"AUTO_BACKFILL_ENABLED",
+	"HEALTH_CHECK_INTERVAL_SECONDS",
+	"HEALTH_RPC_FAILURE_WINDOW_SECONDS",
+	"HEALTH_STALL_WINDOW_SECONDS",
+	"HEALTH_RELAY_WINDOW_MINUTES",
 }
 
 func SetDefaults(v *viper.Viper) {
@@ -139,6 +151,10 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("N3_RPC_CALL_INTERVAL_MS", 250)
 	v.SetDefault("NEOX_RPC_CALL_INTERVAL_MS", 100)
 	v.SetDefault("AUTO_BACKFILL_ENABLED", false)
+	v.SetDefault("HEALTH_CHECK_INTERVAL_SECONDS", 30)
+	v.SetDefault("HEALTH_RPC_FAILURE_WINDOW_SECONDS", 120)
+	v.SetDefault("HEALTH_STALL_WINDOW_SECONDS", 300)
+	v.SetDefault("HEALTH_RELAY_WINDOW_MINUTES", 30)
 }
 
 func Load(v *viper.Viper) (*Config, error) {
@@ -178,6 +194,12 @@ func Load(v *viper.Viper) (*Config, error) {
 	if raw.NeoXDeployBlock < 0 {
 		return nil, fmt.Errorf("NEOX_DEPLOY_BLOCK must be >= 0, got %d", raw.NeoXDeployBlock)
 	}
+	for name, v := range map[string]int{"HEALTH_CHECK_INTERVAL_SECONDS": raw.HealthCheckIntervalSeconds, "HEALTH_RPC_FAILURE_WINDOW_SECONDS": raw.HealthRPCFailureSeconds,
+		"HEALTH_STALL_WINDOW_SECONDS": raw.HealthStallSeconds, "HEALTH_RELAY_WINDOW_MINUTES": raw.HealthRelayMinutes} {
+		if v <= 0 {
+			return nil, fmt.Errorf("%s must be > 0, got %d", name, v)
+		}
+	}
 
 	cfg := &Config{
 		N3RPCEndpoints:        parseCommaSeparated(raw.N3RPCEndpoints),
@@ -211,6 +233,10 @@ func Load(v *viper.Viper) (*Config, error) {
 		NeoXRPCCallInterval:   clampDuration(raw.NeoXRPCCallIntervalMs),
 		BlockCacheDir:         raw.BlockCacheDir,
 		AutoBackfillEnabled:   raw.AutoBackfillEnabled,
+		HealthCheckInterval:   time.Duration(raw.HealthCheckIntervalSeconds) * time.Second,
+		HealthRPCFailure:      time.Duration(raw.HealthRPCFailureSeconds) * time.Second,
+		HealthStall:           time.Duration(raw.HealthStallSeconds) * time.Second,
+		HealthRelay:           time.Duration(raw.HealthRelayMinutes) * time.Minute,
 	}
 
 	return cfg, nil
