@@ -39,6 +39,7 @@ type appRuntime struct {
 	n3Indexer   *indexer.N3Indexer
 	neoxIndexer *indexer.NeoXIndexer
 	monitor     *monitor.Monitor
+	operational *monitor.OperationalHealthMonitor
 	server      *http.Server
 	blockCache  *blockcache.Cache
 }
@@ -181,8 +182,23 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	}, logger)
 	healthAgg := monitor.NewHealthAggregator(opStore, pauseDetector, logger)
 	mon := monitor.NewMonitor(stuckDetector, pauseDetector, healthAgg, logger)
+	operational := monitor.NewOperationalHealthMonitor(store, opStore, monitor.NewSyncComputer(bridgeStateStore, logger), pauseDetector,
+		map[string]monitor.ChainTip{
+			"neo_n3": func(ctx context.Context) (uint64, error) {
+				count, err := n3Client.GetBlockCount(ctx)
+				if err != nil {
+					return 0, err
+				}
+				if count == 0 {
+					return 0, errors.New("empty N3 chain")
+				}
+				return uint64(count) - 1, nil
+			},
+			"neo_x": neoxClient.BlockNumber,
+		},
+		monitor.OperationalHealthConfig{Interval: cfg.HealthCheckInterval, RPCFailureWindow: cfg.HealthRPCFailure, StallWindow: cfg.HealthStall, RelayWindow: cfg.HealthRelay}, logger)
 
-	e := newHTTPAPI(cfg, store, opStore, healthAgg, logger)
+	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, logger)
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
 		Handler:           e,
@@ -197,6 +213,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		n3Indexer:   n3Indexer,
 		neoxIndexer: neoxIndexer,
 		monitor:     mon,
+		operational: operational,
 		server:      server,
 		blockCache:  bc,
 	}, nil
@@ -252,6 +269,7 @@ func newHTTPAPI(
 	store *datastore.Store,
 	opStore *datastore.OperationStore,
 	healthAgg *monitor.HealthAggregator,
+	operational *monitor.OperationalHealthMonitor,
 	logger *slog.Logger,
 ) *echo.Echo {
 	e := echo.New()
@@ -273,6 +291,7 @@ func newHTTPAPI(
 	syncComputer := monitor.NewSyncComputer(bridgeStateStore, logger)
 	symbolResolver := tokensymbol.New(cfg.N3RPCEndpoints, cfg.NeoXRPCEndpoints)
 	handler := api.NewHandler(store, opStore, healthAgg, syncComputer, symbolResolver)
+	handler.SetOperationalHealth(operational)
 	api.RegisterRoutes(e, handler)
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 	logger.Info("API routes registered")
@@ -307,6 +326,10 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 		if err := rt.neoxIndexer.Start(ctx); err != nil {
 			logger.Error("NeoX indexer error", "error", err)
 		}
+	}()
+	go func() {
+		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
+		rt.operational.Run(ctx)
 	}()
 	go func() {
 		logger.Info("Starting monitor")
