@@ -283,6 +283,18 @@ definitions:
           Where the type and metadata were read: the source MessageSend
           ("source") or the destination Store event ("destination_store").
         type: string
+      raw_evidence:
+        allOf:
+        - $ref: '#/definitions/internal_api.Evidence'
+        description: |-
+          The source MessageSend event raw_hex was read from (payload omitted).
+          Present with raw_hex.
+      raw_hex:
+        description: |-
+          The raw message bytes (the MessageSend message argument, not its
+          metadata or any execution result), hex with 0x prefix. "0x" is an
+          observed empty message. Absent: unknown (not indexed yet).
+        type: string
       type:
         description: '"execute", "store" or "return". Absent: unknown.'
         enum:
