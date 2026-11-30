@@ -28,9 +28,11 @@ type RecoveryManifest struct {
 	WatchedContracts     []string `json:"watched_contracts"`
 	ImplementationRanges []string `json:"implementation_ranges"`
 	RequiredPaths        []string `json:"required_paths"` // see baseRecoveryPaths
-	// TrustedIndex, when set, lets ranges inside an index's live window be
-	// located through it: only the blocks it lists are fetched and decoded,
-	// and the rest of the range is covered on the index's word. Fixed at begin.
+	// TrustedIndex, when set, names an index used to locate candidate
+	// blocks: only the blocks it lists are fetched and decoded. With
+	// EventFilterLocator a located range is recorded in UnverifiedRanges and
+	// never counts as complete coverage. LegacyEventFilterIndex (manifests
+	// begun before that) is no longer used to locate. Fixed at begin.
 	TrustedIndex        string           `json:"trusted_index,omitempty"`
 	StartHeight         uint64           `json:"start_height"`
 	TargetHeight        uint64           `json:"target_height"`
@@ -46,6 +48,10 @@ type RecoveryManifest struct {
 	// LocatedBlocks counts committed blocks covered through TrustedIndex
 	// rather than fetched individually.
 	LocatedBlocks uint64 `json:"located_blocks,omitempty"`
+	// UnverifiedRanges are committed ranges whose blocks were located
+	// through an index: their positive evidence is verified, but the absence
+	// of other evidence in them is not. Merged when adjacent.
+	UnverifiedRanges []BlockRange `json:"unverified_ranges,omitempty"`
 	// Claims is the last Neo X claim reconciliation, if any.
 	Claims *ClaimReconciliationSummary `json:"claims,omitempty"`
 	// HandedOffAt is the target at which live indexing took over (recorded by
@@ -54,6 +60,37 @@ type RecoveryManifest struct {
 	// published. Nil: coverage is not proven.
 	HandedOffAt *uint64    `json:"handed_off_at,omitempty"`
 	HandedOffOn *time.Time `json:"handed_off_on,omitempty"`
+}
+
+// BlockRange is an inclusive range of heights.
+type BlockRange struct {
+	From uint64 `json:"from"`
+	To   uint64 `json:"to"`
+}
+
+const (
+	// EventFilterLocator: the AxLabs neo-event-filter-plugin locates
+	// candidate blocks; located ranges stay unverified.
+	EventFilterLocator = "axlabs/neo-event-filter-plugin locator"
+	// LegacyEventFilterIndex: manifests begun when the plugin's live window
+	// was trusted as complete coverage. Their located blocks were not
+	// recorded by range, so they can never count as complete.
+	LegacyEventFilterIndex = "axlabs/neo-event-filter-plugin live index"
+)
+
+// UnverifiedBlocks counts the blocks of UnverifiedRanges.
+func (m RecoveryManifest) UnverifiedBlocks() uint64 {
+	var n uint64
+	for _, r := range m.UnverifiedRanges {
+		n += r.To - r.From + 1
+	}
+	return n
+}
+
+// LegacyLocated reports located blocks of a legacy manifest, whose ranges
+// are unknown.
+func (m RecoveryManifest) LegacyLocated() bool {
+	return m.TrustedIndex == LegacyEventFilterIndex && m.LocatedBlocks > 0
 }
 
 // baseRecoveryPaths are the evidence paths every committed range must have
@@ -94,6 +131,11 @@ func (m RecoveryManifest) valid() error {
 	}
 	if m.NextHeight < m.StartHeight || m.NextHeight > m.TargetHeight+1 {
 		return errors.New("recovery watermark out of bounds")
+	}
+	for i, r := range m.UnverifiedRanges {
+		if r.From > r.To || r.From < m.StartHeight || r.To >= m.NextHeight || (i > 0 && r.From <= m.UnverifiedRanges[i-1].To+1) {
+			return errors.New("unverified recovery ranges out of order or bounds")
+		}
 	}
 	return nil
 }
@@ -213,9 +255,9 @@ type RecoveryStatus struct {
 	// unresolved evidence. Only then can absence of an outcome in that
 	// interval be read as not executed.
 	Complete bool `json:"complete"`
-	// IndexTrusted: Complete rests partly on the manifest's TrustedIndex,
-	// because some blocks were located through it rather than fetched.
-	IndexTrusted bool `json:"index_trusted"`
+	// UnverifiedBlocks were located through an index (see
+	// RecoveryManifest.UnverifiedRanges): replayed, but not proven complete.
+	UnverifiedBlocks uint64 `json:"unverified_blocks"`
 	// HandoffReady: Complete, and the live checkpoint equals the target, so
 	// the normal indexer resumes at the first block after the verified
 	// interval: nothing is uncovered and nothing is processed twice.
@@ -275,8 +317,14 @@ func (os *OperationStore) RecoveryStatus(chain string) (*RecoveryStatus, error) 
 			st.Blocking = append(st.Blocking, fmt.Sprintf("%d N3 claims lack a verified claimable pair", st.UnresolvedClaims))
 		}
 	}
-	st.Complete = st.Contiguous && st.ClaimTraceGapBlocks == 0 && st.UnresolvedClaims == 0
-	st.IndexTrusted = m.LocatedBlocks > 0
+	st.UnverifiedBlocks = m.UnverifiedBlocks()
+	if st.UnverifiedBlocks > 0 {
+		st.Blocking = append(st.Blocking, fmt.Sprintf("%d blocks were located through %s; absence of evidence there is not proven", st.UnverifiedBlocks, m.TrustedIndex))
+	}
+	if m.LegacyLocated() {
+		st.Blocking = append(st.Blocking, fmt.Sprintf("%d blocks were located by an earlier version that did not record their ranges; begin a new manifest on a fresh database copy", m.LocatedBlocks))
+	}
+	st.Complete = st.Contiguous && st.ClaimTraceGapBlocks == 0 && st.UnresolvedClaims == 0 && st.UnverifiedBlocks == 0 && !m.LegacyLocated()
 	live, err := os.store.GetIndexerState(chain)
 	switch {
 	case err == nil:

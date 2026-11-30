@@ -61,7 +61,7 @@ named chain. The live checkpoint is never changed. See docs/operation-lifecycle.
 	chainFlag(begin)
 	begin.Flags().Uint64Var(&recoverFlags.start, "start", 0, "first height to replay (the destination contract's deployment height on this chain)")
 	begin.Flags().StringVar(&recoverFlags.target, "target", "", "inclusive target height, or 'head' or 'checkpoint' (the live checkpoint)")
-	begin.Flags().BoolVar(&recoverFlags.filter, "event-filter", false, "neo_n3: trust the AxLabs event filter plugin's live index to locate bridge blocks (see the runbook)")
+	begin.Flags().BoolVar(&recoverFlags.filter, "event-filter", false, "neo_n3: locate candidate bridge blocks with the AxLabs event filter plugin; located ranges stay unverified (see the runbook)")
 	_ = begin.MarkFlagRequired("start")
 	_ = begin.MarkFlagRequired("target")
 
@@ -230,7 +230,7 @@ func runRecoverRun(e *recoverEnv) error {
 	var blocks uint64
 	thresholds := monitor.StuckThresholds{Default: e.cfg.StuckThreshold, Native: e.cfg.StuckThresholdNative, Token: e.cfg.StuckThresholdToken, Message: e.cfg.StuckThresholdMessage}
 	opts := indexer.RecoveryRunOptions{Batch: batch, MaxBlocks: recoverFlags.maxBlocks, LocatedBatch: recoverFlags.located, StuckAfter: thresholds.ForBridgeType}
-	if m, err := e.opStore.GetRecoveryManifest(recoverFlags.chain); err == nil && m.TrustedIndex == indexer.EventFilterIndex {
+	if m, err := e.opStore.GetRecoveryManifest(recoverFlags.chain); err == nil && m.TrustedIndex == datastore.EventFilterLocator {
 		// Only endpoints serving the plugin are used for it; the others
 		// (backups) still serve every standard call.
 		if f, err := n3.NewEventFilter(e.ctx, e.cfg.N3RPCEndpoints, e.logger); err == nil {
@@ -261,10 +261,7 @@ func runRecoverHandoff(e *recoverEnv) error {
 	if err != nil {
 		return err
 	}
-	e.logger.Info("Recovery handed off to live indexing", "chain", m.Chain, "handed_off_at", *m.HandedOffAt, "index_trusted", m.LocatedBlocks > 0)
-	if m.LocatedBlocks > 0 {
-		e.logger.Warn("Negative API conclusions for this chain now rest on the event filter plugin index for located blocks", "located_blocks", m.LocatedBlocks)
-	}
+	e.logger.Info("Recovery handed off to live indexing", "chain", m.Chain, "handed_off_at", *m.HandedOffAt)
 	return printRecoveryStatus(e.opStore, recoverFlags.chain)
 }
 
@@ -330,13 +327,13 @@ func printRecoveryStatus(opStore *datastore.OperationStore, chain string) error 
 		fmt.Println()
 	}
 	if m.TrustedIndex != "" {
-		fmt.Printf("  trusted index: %s; %d blocks covered through it, not fetched\n", m.TrustedIndex, m.LocatedBlocks)
+		fmt.Printf("  locator: %s; %d blocks located, %d in %d unverified ranges", m.TrustedIndex, m.LocatedBlocks, st.UnverifiedBlocks, len(m.UnverifiedRanges))
+		if n := len(m.UnverifiedRanges); n > 0 {
+			fmt.Printf(" (first %d-%d, last %d-%d)", m.UnverifiedRanges[0].From, m.UnverifiedRanges[0].To, m.UnverifiedRanges[n-1].From, m.UnverifiedRanges[n-1].To)
+		}
+		fmt.Println()
 	}
-	complete := strconv.FormatBool(st.Complete)
-	if st.Complete && st.IndexTrusted {
-		complete += " (index-trusted)"
-	}
-	fmt.Printf("  contiguous %t, complete %s, handoff ready %t\n", st.Contiguous, complete, st.HandoffReady)
+	fmt.Printf("  contiguous %t, complete %t, handoff ready %t\n", st.Contiguous, st.Complete, st.HandoffReady)
 	if m.HandedOffAt != nil {
 		fmt.Printf("  handed off to live indexing at %d on %s\n", *m.HandedOffAt, m.HandedOffOn.Format(time.RFC3339))
 	}

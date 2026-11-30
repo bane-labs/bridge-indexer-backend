@@ -61,10 +61,6 @@ type Recoverer struct {
 	filter    *n3.EventFilter // optional N3 locator, see UseEventFilter
 }
 
-// EventFilterIndex names the AxLabs neo-event-filter-plugin as a manifest's
-// trusted index. Only its live-indexed window is ever used.
-const EventFilterIndex = "axlabs/neo-event-filter-plugin live index"
-
 // ScanClaims makes a Neo X recovery fetch every block of each range and
 // inspect its transactions (and traces, when available) for silent
 // claimToken calls, as live indexing does, instead of deferring claims to
@@ -75,8 +71,9 @@ func (r *Recoverer) ScanClaims(scan bool) {
 	}
 }
 
-// UseEventFilter lets an N3 recovery whose manifest trusts EventFilterIndex
-// fetch only the blocks the plugin lists inside its live-indexed window.
+// UseEventFilter lets an N3 recovery whose manifest names
+// datastore.EventFilterLocator fetch only the blocks the plugin lists. The
+// plugin is a locator, never proof: located ranges are recorded as unverified.
 func (r *Recoverer) UseEventFilter(f *n3.EventFilter) { r.filter = f }
 
 // RecoveryRunOptions bounds one invocation.
@@ -215,7 +212,7 @@ func (r *Recoverer) ResolveTarget(ctx context.Context, height uint64) (string, e
 func (r *Recoverer) Head(ctx context.Context) (uint64, error) { return r.head(ctx) }
 
 // Begin creates (or resumes) the manifest for [start, target] on this chain.
-// trustIndex (N3 only) records EventFilterIndex as the trusted locator.
+// trustIndex (N3 only) records datastore.EventFilterLocator as the locator.
 func (r *Recoverer) Begin(ctx context.Context, start, target uint64, trustIndex bool) error {
 	if trustIndex && r.chain != chainN3 {
 		return errors.New("the event filter index applies to neo_n3 only")
@@ -230,9 +227,12 @@ func (r *Recoverer) Begin(ctx context.Context, start, target uint64, trustIndex 
 	if err != nil {
 		return err
 	}
+	if m, err := r.opStore.GetRecoveryManifest(r.chain); err == nil && m.TrustedIndex == datastore.LegacyEventFilterIndex {
+		return errors.New("this manifest trusted the event filter's live window as coverage (earlier version); begin a new manifest on a fresh database copy")
+	}
 	index := ""
 	if trustIndex {
-		index = EventFilterIndex
+		index = datastore.EventFilterLocator
 	}
 	return r.opStore.BeginRecovery(datastore.RecoveryManifest{
 		Chain: r.chain, TrustedIndex: index, WatchedContracts: r.contracts, ImplementationRanges: r.implementations(),
@@ -309,7 +309,10 @@ func (r *Recoverer) Run(ctx context.Context, opts RecoveryRunOptions, report fun
 	if hash != m.TargetHash {
 		return fmt.Errorf("%s target %d hash %s differs from manifest %s: wrong chain or endpoint", r.chain, m.TargetHeight, hash, m.TargetHash)
 	}
-	useIndex := m.TrustedIndex == EventFilterIndex && r.n3 != nil
+	if m.TrustedIndex == datastore.LegacyEventFilterIndex {
+		r.logger.Warn("Manifest from an earlier version trusts the event filter as coverage; it is no longer used to locate blocks")
+	}
+	useIndex := m.TrustedIndex == datastore.EventFilterLocator && r.n3 != nil
 	if useIndex && r.filter == nil {
 		r.logger.Warn("Manifest trusts the N3 event filter, but no endpoint serves it; scanning every block")
 		useIndex = false
@@ -349,8 +352,6 @@ func (r *Recoverer) Run(ctx context.Context, opts RecoveryRunOptions, report fun
 		if useIndex {
 			if heights, n, ok := r.locate(ctx, from, limit, opts.LocatedBatch); ok {
 				span, located = n, heights
-			} else if n > 0 {
-				span = min(span, n) // full scan up to the index's live window
 			}
 		}
 		to := from + span - 1
@@ -403,23 +404,19 @@ func (r *Recoverer) Run(ctx context.Context, opts RecoveryRunOptions, report fun
 }
 
 // locate asks the event filter for the candidate blocks of up to limit
-// blocks from from, inside its live-indexed window and at most through
-// target. ok reports a located range of n blocks. Otherwise n > 0 means the
-// window starts n blocks after from (scan those fully), and n == 0 means the
-// index cannot help now. Failures fall back to a full scan.
+// blocks from from, at most through target and its last indexed block. ok
+// reports a located range of n blocks; otherwise the index cannot help now
+// and the range is scanned. Failures fall back to a full scan.
 func (r *Recoverer) locate(ctx context.Context, from, target, limit uint64) (heights []uint32, n uint64, ok bool) {
 	st, err := r.filter.Status(ctx)
 	if err != nil {
 		r.logger.Warn("N3 event filter unavailable; scanning every block", "error", err)
 		return nil, 0, false
 	}
-	if st.LiveIndexedFrom == nil {
-		return nil, 0, false
-	}
-	live, last := uint64(*st.LiveIndexedFrom), uint64(st.LastIndexedBlock)
-	if from < live {
-		return nil, live - from, false
-	}
+	// liveIndexedFrom and replayedUpTo establish no continuity (the plugin's
+	// replay overlaps its live window), so they are not consulted: the index
+	// only nominates candidates, and located ranges stay unverified.
+	last := uint64(st.LastIndexedBlock)
 	if from > last || from == 0 || last > math.MaxUint32 {
 		return nil, 0, false
 	}
@@ -429,9 +426,9 @@ func (r *Recoverer) locate(ctx context.Context, from, target, limit uint64) (hei
 		r.logger.Warn("N3 event filter query failed; scanning every block", "error", err)
 		return nil, 0, false
 	}
-	// The window must still cover the range after the query.
-	if after, err := r.filter.Status(ctx); err != nil || !after.LiveCovers(uint32(from), uint32(to)) {
-		r.logger.Warn("N3 event filter window changed during the query; scanning every block")
+	// The index must still reach the range after the query.
+	if after, err := r.filter.Status(ctx); err != nil || uint64(after.LastIndexedBlock) < to {
+		r.logger.Warn("N3 event filter index changed during the query; scanning every block")
 		return nil, 0, false
 	}
 	// The plugin's node must be on the chain being recovered.
@@ -492,7 +489,7 @@ func (r *Recoverer) replayLocated(ctx context.Context, from, to uint64, heights 
 	if err != nil {
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
-	return datastore.RecoveryRange{Chain: r.chain, From: from, To: to, FromParentHash: parent, ToHash: toHash, VerifiedPaths: datastore.BaseRecoveryPaths(r.chain), LocatedBy: EventFilterIndex},
+	return datastore.RecoveryRange{Chain: r.chain, From: from, To: to, FromParentHash: parent, ToHash: toHash, VerifiedPaths: datastore.BaseRecoveryPaths(r.chain), LocatedBy: datastore.EventFilterLocator},
 		datastore.RecoveryBatch{Observations: resolved, Operations: ops, UnresolvedClaims: unresolved}, nil
 }
 

@@ -66,10 +66,10 @@ type DestinationCoverage struct {
 	Chain         string `json:"chain"`
 	Proven        bool   `json:"proven"`
 	ProvenThrough uint64 `json:"proven_through"`
-	// Part of the recovered interval was located through the N3 event filter
-	// plugin's index rather than scanned (docs: N3 event filter plugin).
-	IndexTrusted bool   `json:"index_trusted,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	// Deprecated: never set; index-located ranges do not count as coverage.
+	IndexTrusted bool `json:"index_trusted,omitempty"` // shortcut: kept for API compatibility; remove with the legacy-field cleanup
+
+	Reason string `json:"reason,omitempty"`
 }
 
 // DestinationCoverage reads the manifest and live checkpoint of chain.
@@ -82,6 +82,12 @@ func (os *OperationStore) DestinationCoverage(chain string) (DestinationCoverage
 		return c, nil
 	case err != nil:
 		return c, err
+	}
+	if m.UnverifiedBlocks() > 0 || m.LegacyLocated() {
+		// Also for a manifest handed off before located ranges stopped
+		// counting as coverage: its trust is downgraded, never kept.
+		c.Reason = "historical recovery has index-located ranges whose completeness is not proven"
+		return c, nil
 	}
 	if m.HandedOffAt == nil {
 		c.Reason = "historical recovery not handed off to live indexing"
@@ -99,7 +105,7 @@ func (os *OperationStore) DestinationCoverage(chain string) (DestinationCoverage
 		c.Reason = "live checkpoint is behind the recovery handoff"
 		return c, nil
 	}
-	c.Proven, c.ProvenThrough, c.IndexTrusted = true, live.LastBlockHeight, m.LocatedBlocks > 0
+	c.Proven, c.ProvenThrough = true, live.LastBlockHeight
 	return c, nil
 }
 

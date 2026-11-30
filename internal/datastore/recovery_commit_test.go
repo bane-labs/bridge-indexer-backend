@@ -626,8 +626,8 @@ func TestRecoveryLocatedRangesNeedATrustedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustCommit(t, other, r, RecoveryBatch{})
-	if m, _ := other.GetRecoveryManifest("neo_n3"); m.LocatedBlocks != 100 || !m.Contiguous() {
-		t.Fatalf("located coverage: %+v", m)
+	if m, _ := other.GetRecoveryManifest("neo_n3"); m.LocatedBlocks != 100 || !m.Contiguous() || m.UnverifiedBlocks() != 100 {
+		t.Fatalf("located progress: %+v", m)
 	}
 }
 

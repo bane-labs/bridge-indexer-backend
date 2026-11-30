@@ -194,7 +194,14 @@ func (os *OperationStore) CommitRecoveryRange(r RecoveryRange, b RecoveryBatch) 
 			}
 		}
 		if r.Chain == "neo_n3" {
-			if err := replaceUnresolvedN3TokenClaims(txn, r.From, r.To, b.UnresolvedClaims); err != nil {
+			replace := replaceUnresolvedN3TokenClaims
+			if r.LocatedBy != "" {
+				// Unlisted blocks were never fetched: keep their records, only add.
+				replace = func(txn *badger.Txn, _, _ uint64, claims []UnresolvedN3TokenClaim) error {
+					return writeUnresolvedN3TokenClaims(txn, claims)
+				}
+			}
+			if err := replace(txn, r.From, r.To, b.UnresolvedClaims); err != nil {
 				return err
 			}
 		}
@@ -212,6 +219,11 @@ func (os *OperationStore) CommitRecoveryRange(r RecoveryRange, b RecoveryBatch) 
 		m.RecoveredOperations += uint64(len(inserted))
 		if r.LocatedBy != "" {
 			m.LocatedBlocks += r.To - r.From + 1
+			if n := len(m.UnverifiedRanges); n > 0 && m.UnverifiedRanges[n-1].To+1 == r.From {
+				m.UnverifiedRanges[n-1].To = r.To
+			} else {
+				m.UnverifiedRanges = append(m.UnverifiedRanges, BlockRange{From: r.From, To: r.To})
+			}
 		}
 		result.InsertedOperations = len(inserted)
 		return n3Set(txn, recoveryPrefix+r.Chain, m)

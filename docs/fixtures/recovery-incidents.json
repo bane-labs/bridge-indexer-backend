@@ -43,12 +43,6 @@
    "target": 13051600,
    "event_filter": "live"
   },
-  "ndmeme_27_n3_replayed": {
-   "chain": "neo_n3",
-   "start": 13051516,
-   "target": 13051516,
-   "event_filter": "replayed"
-  },
   "ndmeme_27_n3_source": {
    "chain": "neo_n3",
    "start": 13051516,

@@ -26,19 +26,17 @@ type EventFilter struct {
 // ErrEventFilterUnavailable: no configured endpoint serves the plugin.
 var ErrEventFilterUnavailable = errors.New("no N3 endpoint serves geteventfilterstatus")
 
-// EventFilterStatus is geteventfilterstatus. Blocks before LiveIndexedFrom
-// were indexed by the plugin's historical replay, which re-executes old
-// transactions against current state and is not a trustworthy locator.
+// EventFilterStatus is geteventfilterstatus. None of it establishes
+// complete coverage: LiveIndexedFrom is only the first block the live hook
+// indexed (set once, never reset, gaps unrecorded), and the historical
+// replay re-executes blocks from its start block up to the node height,
+// overlapping that window, against current state (best-effort: bridge
+// relays and claims typically emit nothing). See docs/operation-lifecycle.md.
 type EventFilterStatus struct {
 	ReplayedUpTo     *uint32 `json:"replayedUpTo"`
 	LiveIndexedFrom  *uint32 `json:"liveIndexedFrom"`
 	LastIndexedBlock uint32  `json:"lastIndexedBlock"`
 	ReplayInProgress bool    `json:"replayInProgress"`
-}
-
-// LiveCovers reports whether [from, to] lies in the live-indexed window.
-func (s EventFilterStatus) LiveCovers(from, to uint32) bool {
-	return s.LiveIndexedFrom != nil && from >= *s.LiveIndexedFrom && to <= s.LastIndexedBlock && from <= to
 }
 
 type eventFilterLog struct {
@@ -118,7 +116,7 @@ func (f *EventFilter) BlockHash(ctx context.Context, height uint32) (string, err
 }
 
 // Verify is a positive control: the plugin must list at least one event of
-// the contracts inside its live window, and the listed transaction's real
+// the contracts, and the listed transaction's real
 // application log on the same node must hold a HALT notification from that
 // contract at the listed height. A plugin that answers every query with an
 // empty page (for example a non-positive result cap) or indexes another
@@ -128,45 +126,60 @@ func (f *EventFilter) Verify(ctx context.Context, contracts []string) error {
 	if err != nil {
 		return err
 	}
-	if st.LiveIndexedFrom == nil || st.LastIndexedBlock == 0 || st.LastIndexedBlock < *st.LiveIndexedFrom {
-		return errors.New("event filter has no live-indexed window")
+	if st.LastIndexedBlock == 0 {
+		return errors.New("event filter has indexed no block")
 	}
+	// The plugin's replay can leave another notification's record behind a
+	// bridge entry, so a few candidates per contract are tried before giving up.
+	failure := errors.New("event filter lists no event of the bridge contracts")
 	for _, contract := range contracts {
 		var logs []eventFilterLog
-		if err := f.call(ctx, "geteventfilterlogs", []any{"0x" + contract, "", *st.LiveIndexedFrom, st.LastIndexedBlock, 1}, &logs); err != nil {
+		if err := f.call(ctx, "geteventfilterlogs", []any{"0x" + contract, "", 1, st.LastIndexedBlock, 5}, &logs); err != nil {
 			return err
 		}
-		if len(logs) == 0 || logs[0].TxHash == nil {
-			continue
+		for _, l := range logs {
+			if l.TxHash == nil {
+				continue
+			}
+			if err := f.verifyListed(ctx, contract, *l.TxHash, l.BlockIndex); err != nil {
+				failure = err
+				continue
+			}
+			return nil
 		}
-		var appLog struct {
-			Executions []struct {
-				VMState       string `json:"vmstate"`
-				Notifications []struct {
-					Contract string `json:"contract"`
-				} `json:"notifications"`
-			} `json:"executions"`
-		}
-		if err := f.call(ctx, "getapplicationlog", []any{*logs[0].TxHash}, &appLog); err != nil {
-			return err
-		}
-		var height uint32
-		if err := f.call(ctx, "gettransactionheight", []any{*logs[0].TxHash}, &height); err != nil {
-			return err
-		}
-		if height != logs[0].BlockIndex {
-			return fmt.Errorf("event filter lists %s at %d, the node at %d", *logs[0].TxHash, logs[0].BlockIndex, height)
-		}
-		for _, e := range appLog.Executions {
-			for _, n := range e.Notifications {
-				if e.VMState == "HALT" && strings.EqualFold(strings.TrimPrefix(n.Contract, "0x"), contract) {
-					return nil
-				}
+	}
+	return failure
+}
+
+// verifyListed checks that tx is at height on the plugin's node and that its
+// real application log holds a HALT notification from contract.
+func (f *EventFilter) verifyListed(ctx context.Context, contract, tx string, height uint32) error {
+	var appLog struct {
+		Executions []struct {
+			VMState       string `json:"vmstate"`
+			Notifications []struct {
+				Contract string `json:"contract"`
+			} `json:"notifications"`
+		} `json:"executions"`
+	}
+	if err := f.call(ctx, "getapplicationlog", []any{tx}, &appLog); err != nil {
+		return err
+	}
+	var at uint32
+	if err := f.call(ctx, "gettransactionheight", []any{tx}, &at); err != nil {
+		return err
+	}
+	if at != height {
+		return fmt.Errorf("event filter lists %s at %d, the node at %d", tx, height, at)
+	}
+	for _, e := range appLog.Executions {
+		for _, n := range e.Notifications {
+			if e.VMState == "HALT" && strings.EqualFold(strings.TrimPrefix(n.Contract, "0x"), contract) {
+				return nil
 			}
 		}
-		return fmt.Errorf("event filter lists %s, whose application log has no HALT notification from %s", *logs[0].TxHash, contract)
 	}
-	return errors.New("event filter lists no event of the bridge contracts in its live window")
+	return fmt.Errorf("event filter lists %s, whose application log has no HALT notification from %s", tx, contract)
 }
 
 // BlocksWithEvents returns the ascending heights in [from, to] holding at

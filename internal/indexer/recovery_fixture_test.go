@@ -205,15 +205,17 @@ func replayRecoveryCase(t *testing.T, f *recoveryFixture, name string, store *da
 // plugin. No such endpoint is reachable from the test environment, so its
 // answers are synthetic; the blocks it points to are real mainnet blocks.
 type fakeEventFilter struct {
-	mu        sync.Mutex
-	liveFrom  *uint32
-	last      uint32
-	blocks    map[string][]uint32 // contract ("0x"+LE hash) -> heights
-	txs       map[uint32]string   // height -> listed transaction
-	pageLimit int                 // server-side result cap; negative means zero
-	queries   int
-	upstream  string // standard N3 methods are forwarded here
-	wrongHash bool   // answer getblockhash as a node on another chain
+	mu           sync.Mutex
+	liveFrom     *uint32
+	replayedUpTo *uint32
+	last         uint32
+	blocks       map[string][]uint32 // contract ("0x"+LE hash) -> heights
+	txs          map[uint32]string   // height -> listed transaction
+	pageLimit    int                 // server-side result cap; negative means zero
+	queries      int
+	upstream     string            // standard N3 methods are forwarded here
+	wrongHash    bool              // answer getblockhash as a node on another chain
+	hashes       map[uint32]string // getblockhash answers where none is recorded
 }
 
 func (f *fakeEventFilter) serve(t *testing.T) *httptest.Server {
@@ -225,6 +227,11 @@ func (f *fakeEventFilter) serve(t *testing.T) *httptest.Server {
 		_ = json.Unmarshal(body, &probe)
 		if probe.Method == "getblockhash" && f.wrongHash {
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": "0x" + strings.Repeat("ab", 32)})
+			return
+		}
+		var hp struct{ Params []uint32 }
+		if probe.Method == "getblockhash" && json.Unmarshal(body, &hp) == nil && len(hp.Params) == 1 && f.hashes[hp.Params[0]] != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": f.hashes[hp.Params[0]]})
 			return
 		}
 		if probe.Method != "geteventfilterstatus" && probe.Method != "geteventfilterlogs" && f.upstream != "" {
@@ -248,7 +255,7 @@ func (f *fakeEventFilter) serve(t *testing.T) *httptest.Server {
 		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		switch req.Method {
 		case "geteventfilterstatus":
-			resp["result"] = map[string]any{"liveIndexedFrom": f.liveFrom, "lastIndexedBlock": f.last, "replayInProgress": false}
+			resp["result"] = map[string]any{"replayedUpTo": f.replayedUpTo, "liveIndexedFrom": f.liveFrom, "lastIndexedBlock": f.last, "replayInProgress": false}
 		case "geteventfilterlogs":
 			f.queries++
 			contract, from, to := req.Params[0].(string), uint32(req.Params[2].(float64)), uint32(req.Params[3].(float64))
@@ -275,14 +282,10 @@ func (f *fakeEventFilter) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// eventFilterFor returns a fake plugin listing real mainnet bridge events:
-// "live" indexed live from block 1; "replayed" only from 13051517, so the
-// NDMEME block lies in its replayed history.
+// eventFilterFor returns a fake plugin listing real mainnet bridge events
+// (name is the fixture case's event_filter; only "live" is recorded).
 func eventFilterFor(name string) *fakeEventFilter {
 	live := uint32(1)
-	if name == "replayed" {
-		live = 13051517
-	}
 	return &fakeEventFilter{liveFrom: &live, last: 15_000_000,
 		blocks: map[string][]uint32{"0x" + mainnetN3TokenBridge: {13051516}, "0x" + mainnetN3MessageBridge: {14720004}},
 		txs: map[uint32]string{13051516: "0x7f3a35997b347304c5f3de909e20c4c8ddc4fb17b488646ab36dbf820f2cc4a0",
