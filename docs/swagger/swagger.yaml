@@ -1,5 +1,16 @@
 basePath: /
 definitions:
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage:
+    properties:
+      chain:
+        type: string
+      proven:
+        type: boolean
+      proven_through:
+        type: integer
+      reason:
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeHealth:
     properties:
       avg_completion_7d_seconds:
@@ -16,58 +27,6 @@ definitions:
         type: number
       withdrawals_paused:
         type: boolean
-    type: object
-  github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation:
-    properties:
-      amb_message_type:
-        description: |-
-          AMBMessageType is set for NeoX MessageSend events (executable | store_only | result).
-          Omitted when unknown or for non-message operations.
-        type: string
-      amount:
-        description: string to avoid big.Int JSON issues
-        type: string
-      bridge_type:
-        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
-      completion_timestamp:
-        description: destination event time
-        type: string
-      dest_block_height:
-        type: integer
-      dest_token_contract:
-        description: destination chain token; nil for native bridge
-        type: string
-      dest_tx_hash:
-        type: string
-      destination_chain:
-        description: '"neo_n3" or "neo_x"'
-        type: string
-      direction:
-        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
-      from_address:
-        type: string
-      nonce:
-        type: integer
-      root:
-        description: deposit/withdrawal root hash from event
-        type: string
-      source_block_height:
-        type: integer
-      source_chain:
-        description: '"neo_n3" or "neo_x"'
-        type: string
-      source_tx_hash:
-        type: string
-      status:
-        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationStatus'
-      timestamp:
-        description: source event time
-        type: string
-      to_address:
-        type: string
-      token_contract:
-        description: source chain token; nil for native bridge
-        type: string
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType:
     enum:
@@ -114,17 +73,17 @@ definitions:
         type: integer
       dst_block_number:
         type: integer
-      dst_observed_at:
-        type: string
-        format: date-time
-      dst_synthetic:
-        type: boolean
       dst_chain:
         type: string
       dst_nonce:
         type: integer
+      dst_observed_at:
+        format: date-time
+        type: string
       dst_root:
         type: string
+      dst_synthetic:
+        type: boolean
       dst_token:
         type: string
       dst_token_symbol:
@@ -134,19 +93,23 @@ definitions:
       reason:
         $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncReason'
       src_block_number:
+        description: Side metadata is present only when the corresponding state has
+          been observed.
         type: integer
-      src_observed_at:
-        type: string
-        format: date-time
       src_chain:
         type: string
       src_nonce:
         type: integer
+      src_observed_at:
+        format: date-time
+        type: string
       src_root:
         type: string
       src_token:
         type: string
       src_token_symbol:
+        description: Present for token bridge instances when the server can resolve
+          symbol() via RPC.
         type: string
       status:
         $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncStatus'
@@ -228,6 +191,32 @@ definitions:
       error:
         type: string
     type: object
+  internal_api.Evidence:
+    properties:
+      block_hash:
+        type: string
+      block_height:
+        type: integer
+      chain:
+        type: string
+      contract:
+        type: string
+      implementation:
+        type: string
+      kind:
+        description: event, notification, call
+        type: string
+      observed_at:
+        description: block time
+        type: string
+      payload:
+        type: object
+      position:
+        description: log index, notification index or call path
+        type: string
+      tx_hash:
+        type: string
+    type: object
   internal_api.IndexerStateResponse:
     properties:
       neo_n3:
@@ -235,11 +224,162 @@ definitions:
       neo_x:
         $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.IndexerState'
     type: object
+  internal_api.LifecycleInfo:
+    properties:
+      claim:
+        $ref: '#/definitions/internal_api.Evidence'
+      claimable:
+        $ref: '#/definitions/internal_api.Evidence'
+      coverage:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage'
+        description: |-
+          Destination-chain coverage: negative conclusions are published only
+          when proven.
+      distribution:
+        $ref: '#/definitions/internal_api.Evidence'
+      execution:
+        $ref: '#/definitions/internal_api.Evidence'
+      settlement:
+        $ref: '#/definitions/internal_api.Evidence'
+      unknown:
+        description: Projection fields that are absent because they are unknown.
+        items:
+          type: string
+        type: array
+    type: object
+  internal_api.MessageInfo:
+    properties:
+      metadata:
+        allOf:
+        - $ref: '#/definitions/internal_api.MessageMetadata'
+        description: Decoded metadata.
+      metadata_hex:
+        description: Raw encoded metadata, hex with 0x prefix (ABI on Neo X, StdLib-serialized
+          on N3).
+        type: string
+      metadata_source:
+        description: |-
+          Where the type and metadata were read: the source MessageSend
+          ("source") or the destination Store event ("destination_store").
+        type: string
+      type:
+        description: '"execute", "store" or "return". Absent: unknown.'
+        enum:
+        - execute
+        - store
+        - return
+        type: string
+    type: object
+  internal_api.MessageMetadata:
+    properties:
+      related_message_nonce:
+        description: 'Result messages: the nonce of the message the result belongs
+          to.'
+        type: string
+      sender:
+        description: Neo X address or N3 script hash (LE)
+        type: string
+      store_result:
+        description: 'Executable messages: whether the execution result is sent back.'
+        type: boolean
+      timestamp:
+        description: seconds, as set by the sender's chain
+        type: integer
+    type: object
+  internal_api.Operation:
+    properties:
+      amb_message_type:
+        description: |-
+          AMBMessageType is set for NeoX MessageSend events (executable | store_only | result).
+          Omitted when unknown or for non-message operations.
+        type: string
+      amount:
+        description: string to avoid big.Int JSON issues
+        type: string
+      bridge_type:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      completion_timestamp:
+        description: destination event time
+        type: string
+      dest_block_height:
+        type: integer
+      dest_token_contract:
+        description: destination chain token; nil for native bridge
+        type: string
+      dest_tx_hash:
+        type: string
+      destination_chain:
+        description: '"neo_n3" or "neo_x"'
+        type: string
+      direction:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+      execution_tx_hash:
+        description: Distribution, claim or message execution transaction; null unless
+          executed.
+        type: string
+        x-nullable: true
+      executionStatus:
+        description: '"executed", "not_executed", or null for store/result messages.
+          Absent: unknown.'
+        enum:
+        - executed
+        - not_executed
+        type: string
+        x-nullable: true
+      from_address:
+        type: string
+      lifecycle:
+        allOf:
+        - $ref: '#/definitions/internal_api.LifecycleInfo'
+        description: Evidence behind the projection.
+      message:
+        allOf:
+        - $ref: '#/definitions/internal_api.MessageInfo'
+        description: Present for message operations.
+      nonce:
+        type: integer
+      root:
+        description: deposit/withdrawal root hash from event
+        type: string
+      settledAt:
+        description: Block time of the original destination arrival; null when not_settled.
+        format: date-time
+        type: string
+        x-nullable: true
+      settlement_tx_hash:
+        description: Original destination arrival (relay) transaction; null when not_settled.
+        type: string
+        x-nullable: true
+      settlementStatus:
+        description: '"settled" or "not_settled". Absent: unknown.'
+        enum:
+        - settled
+        - not_settled
+        type: string
+      source_block_height:
+        type: integer
+      source_chain:
+        description: '"neo_n3" or "neo_x"'
+        type: string
+      source_tx_hash:
+        type: string
+      status:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationStatus'
+      timestamp:
+        description: source event time
+        type: string
+      to_address:
+        type: string
+      token_contract:
+        description: source chain token; nil for native bridge
+        type: string
+    type: object
   internal_api.OperationsResponse:
     properties:
       operations:
         items:
-          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation'
+          $ref: '#/definitions/internal_api.Operation'
         type: array
       total:
         type: integer
@@ -321,8 +461,13 @@ paths:
       - indexer
   /operations:
     get:
-      description: Returns bridge operations with optional filtering by type, direction,
-        status, and pagination
+      description: |-
+        Returns bridge operations with optional filtering by type, direction, status, and pagination.
+        Each operation keeps every legacy field and adds the lifecycle projection: settlementStatus,
+        settledAt, settlement_tx_hash, executionStatus, execution_tx_hash, message and lifecycle.
+        A projection field is present only when verified evidence or proven coverage establishes it;
+        absent means unknown (listed in lifecycle.unknown). executionStatus is null when execution
+        does not apply (store and result messages).
       parameters:
       - description: Filter by bridge type
         enum:
@@ -371,8 +516,9 @@ paths:
       - operations
   /operations/{nonce}:
     get:
-      description: Returns all bridge operations matching the given nonce across all
-        bridge types and directions
+      description: |-
+        Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,
+        each with the lifecycle projection described for GET /operations.
       parameters:
       - description: Operation nonce
         in: path
@@ -386,7 +532,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation'
+              $ref: '#/definitions/internal_api.Operation'
             type: array
         "400":
           description: Bad Request

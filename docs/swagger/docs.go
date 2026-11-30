@@ -118,7 +118,7 @@ const docTemplate = `{
         },
         "/operations": {
             "get": {
-                "description": "Returns bridge operations with optional filtering by type, direction, status, and pagination",
+                "description": "Returns bridge operations with optional filtering by type, direction, status, and pagination.\nEach operation keeps every legacy field and adds the lifecycle projection: settlementStatus,\nsettledAt, settlement_tx_hash, executionStatus, execution_tx_hash, message and lifecycle.\nA projection field is present only when verified evidence or proven coverage establishes it;\nabsent means unknown (listed in lifecycle.unknown). executionStatus is null when execution\ndoes not apply (store and result messages).",
                 "produces": [
                     "application/json"
                 ],
@@ -190,7 +190,7 @@ const docTemplate = `{
         },
         "/operations/{nonce}": {
             "get": {
-                "description": "Returns all bridge operations matching the given nonce across all bridge types and directions",
+                "description": "Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,\neach with the lifecycle projection described for GET /operations.",
                 "produces": [
                     "application/json"
                 ],
@@ -213,7 +213,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation"
+                                "$ref": "#/definitions/internal_api.Operation"
                             }
                         }
                     },
@@ -263,6 +263,23 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "type": "string"
+                },
+                "proven": {
+                    "type": "boolean"
+                },
+                "proven_through": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeHealth": {
             "type": "object",
             "properties": {
@@ -286,77 +303,6 @@ const docTemplate = `{
                 },
                 "withdrawals_paused": {
                     "type": "boolean"
-                }
-            }
-        },
-        "github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation": {
-            "type": "object",
-            "properties": {
-                "amb_message_type": {
-                    "description": "AMBMessageType is set for NeoX MessageSend events (executable | store_only | result).\nOmitted when unknown or for non-message operations.",
-                    "type": "string"
-                },
-                "amount": {
-                    "description": "string to avoid big.Int JSON issues",
-                    "type": "string"
-                },
-                "bridge_type": {
-                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
-                },
-                "completion_timestamp": {
-                    "description": "destination event time",
-                    "type": "string"
-                },
-                "dest_block_height": {
-                    "type": "integer"
-                },
-                "dest_token_contract": {
-                    "description": "destination chain token; nil for native bridge",
-                    "type": "string"
-                },
-                "dest_tx_hash": {
-                    "type": "string"
-                },
-                "destination_chain": {
-                    "description": "\"neo_n3\" or \"neo_x\"",
-                    "type": "string"
-                },
-                "direction": {
-                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
-                },
-                "from_address": {
-                    "type": "string"
-                },
-                "nonce": {
-                    "type": "integer"
-                },
-                "root": {
-                    "description": "deposit/withdrawal root hash from event",
-                    "type": "string"
-                },
-                "source_block_height": {
-                    "type": "integer"
-                },
-                "source_chain": {
-                    "description": "\"neo_n3\" or \"neo_x\"",
-                    "type": "string"
-                },
-                "source_tx_hash": {
-                    "type": "string"
-                },
-                "status": {
-                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationStatus"
-                },
-                "timestamp": {
-                    "description": "source event time",
-                    "type": "string"
-                },
-                "to_address": {
-                    "type": "string"
-                },
-                "token_contract": {
-                    "description": "source chain token; nil for native bridge",
-                    "type": "string"
                 }
             }
         },
@@ -423,21 +369,21 @@ const docTemplate = `{
                 "dst_block_number": {
                     "type": "integer"
                 },
-                "dst_observed_at": {
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "dst_synthetic": {
-                    "type": "boolean"
-                },
                 "dst_chain": {
                     "type": "string"
                 },
                 "dst_nonce": {
                     "type": "integer"
                 },
+                "dst_observed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "dst_root": {
                     "type": "string"
+                },
+                "dst_synthetic": {
+                    "type": "boolean"
                 },
                 "dst_token": {
                     "type": "string"
@@ -452,17 +398,18 @@ const docTemplate = `{
                     "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncReason"
                 },
                 "src_block_number": {
+                    "description": "Side metadata is present only when the corresponding state has been observed.",
                     "type": "integer"
-                },
-                "src_observed_at": {
-                    "type": "string",
-                    "format": "date-time"
                 },
                 "src_chain": {
                     "type": "string"
                 },
                 "src_nonce": {
                     "type": "integer"
+                },
+                "src_observed_at": {
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "src_root": {
                     "type": "string"
@@ -471,6 +418,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "src_token_symbol": {
+                    "description": "Present for token bridge instances when the server can resolve symbol() via RPC.",
                     "type": "string"
                 },
                 "status": {
@@ -583,6 +531,44 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_api.Evidence": {
+            "type": "object",
+            "properties": {
+                "block_hash": {
+                    "type": "string"
+                },
+                "block_height": {
+                    "type": "integer"
+                },
+                "chain": {
+                    "type": "string"
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "implementation": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "event, notification, call",
+                    "type": "string"
+                },
+                "observed_at": {
+                    "description": "block time",
+                    "type": "string"
+                },
+                "payload": {
+                    "type": "object"
+                },
+                "position": {
+                    "description": "log index, notification index or call path",
+                    "type": "string"
+                },
+                "tx_hash": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_api.IndexerStateResponse": {
             "type": "object",
             "properties": {
@@ -594,13 +580,219 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_api.LifecycleInfo": {
+            "type": "object",
+            "properties": {
+                "claim": {
+                    "$ref": "#/definitions/internal_api.Evidence"
+                },
+                "claimable": {
+                    "$ref": "#/definitions/internal_api.Evidence"
+                },
+                "coverage": {
+                    "description": "Destination-chain coverage: negative conclusions are published only\nwhen proven.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage"
+                        }
+                    ]
+                },
+                "distribution": {
+                    "$ref": "#/definitions/internal_api.Evidence"
+                },
+                "execution": {
+                    "$ref": "#/definitions/internal_api.Evidence"
+                },
+                "settlement": {
+                    "$ref": "#/definitions/internal_api.Evidence"
+                },
+                "unknown": {
+                    "description": "Projection fields that are absent because they are unknown.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_api.MessageInfo": {
+            "type": "object",
+            "properties": {
+                "metadata": {
+                    "description": "Decoded metadata.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.MessageMetadata"
+                        }
+                    ]
+                },
+                "metadata_hex": {
+                    "description": "Raw encoded metadata, hex with 0x prefix (ABI on Neo X, StdLib-serialized on N3).",
+                    "type": "string"
+                },
+                "metadata_source": {
+                    "description": "Where the type and metadata were read: the source MessageSend\n(\"source\") or the destination Store event (\"destination_store\").",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "\"execute\", \"store\" or \"return\". Absent: unknown.",
+                    "type": "string",
+                    "enum": [
+                        "execute",
+                        "store",
+                        "return"
+                    ]
+                }
+            }
+        },
+        "internal_api.MessageMetadata": {
+            "type": "object",
+            "properties": {
+                "related_message_nonce": {
+                    "description": "Result messages: the nonce of the message the result belongs to.",
+                    "type": "string"
+                },
+                "sender": {
+                    "description": "Neo X address or N3 script hash (LE)",
+                    "type": "string"
+                },
+                "store_result": {
+                    "description": "Executable messages: whether the execution result is sent back.",
+                    "type": "boolean"
+                },
+                "timestamp": {
+                    "description": "seconds, as set by the sender's chain",
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_api.Operation": {
+            "type": "object",
+            "properties": {
+                "amb_message_type": {
+                    "description": "AMBMessageType is set for NeoX MessageSend events (executable | store_only | result).\nOmitted when unknown or for non-message operations.",
+                    "type": "string"
+                },
+                "amount": {
+                    "description": "string to avoid big.Int JSON issues",
+                    "type": "string"
+                },
+                "bridge_type": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
+                },
+                "completion_timestamp": {
+                    "description": "destination event time",
+                    "type": "string"
+                },
+                "dest_block_height": {
+                    "type": "integer"
+                },
+                "dest_token_contract": {
+                    "description": "destination chain token; nil for native bridge",
+                    "type": "string"
+                },
+                "dest_tx_hash": {
+                    "type": "string"
+                },
+                "destination_chain": {
+                    "description": "\"neo_n3\" or \"neo_x\"",
+                    "type": "string"
+                },
+                "direction": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                },
+                "executionStatus": {
+                    "description": "\"executed\", \"not_executed\", or null for store/result messages. Absent: unknown.",
+                    "type": "string",
+                    "enum": [
+                        "executed",
+                        "not_executed"
+                    ],
+                    "x-nullable": true
+                },
+                "execution_tx_hash": {
+                    "description": "Distribution, claim or message execution transaction; null unless executed.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "from_address": {
+                    "type": "string"
+                },
+                "lifecycle": {
+                    "description": "Evidence behind the projection.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.LifecycleInfo"
+                        }
+                    ]
+                },
+                "message": {
+                    "description": "Present for message operations.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.MessageInfo"
+                        }
+                    ]
+                },
+                "nonce": {
+                    "type": "integer"
+                },
+                "root": {
+                    "description": "deposit/withdrawal root hash from event",
+                    "type": "string"
+                },
+                "settledAt": {
+                    "description": "Block time of the original destination arrival; null when not_settled.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "settlementStatus": {
+                    "description": "\"settled\" or \"not_settled\". Absent: unknown.",
+                    "type": "string",
+                    "enum": [
+                        "settled",
+                        "not_settled"
+                    ]
+                },
+                "settlement_tx_hash": {
+                    "description": "Original destination arrival (relay) transaction; null when not_settled.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "source_block_height": {
+                    "type": "integer"
+                },
+                "source_chain": {
+                    "description": "\"neo_n3\" or \"neo_x\"",
+                    "type": "string"
+                },
+                "source_tx_hash": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationStatus"
+                },
+                "timestamp": {
+                    "description": "source event time",
+                    "type": "string"
+                },
+                "to_address": {
+                    "type": "string"
+                },
+                "token_contract": {
+                    "description": "source chain token; nil for native bridge",
+                    "type": "string"
+                }
+            }
+        },
         "internal_api.OperationsResponse": {
             "type": "object",
             "properties": {
                 "operations": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperation"
+                        "$ref": "#/definitions/internal_api.Operation"
                     }
                 },
                 "total": {
