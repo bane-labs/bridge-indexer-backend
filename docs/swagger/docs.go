@@ -707,7 +707,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "timestamp": {
-                    "description": "seconds, as set by the sender's chain",
+                    "description": "Unix seconds when the message was sent. N3-origin metadata carries\nmilliseconds (Runtime.getTime); they are truncated to seconds here and\nremain exact in metadata_hex.",
                     "type": "integer"
                 }
             }

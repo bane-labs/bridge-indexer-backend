@@ -118,6 +118,10 @@ func TestNeoXMessagePayloadThroughAPI(t *testing.T) {
 	if msg["raw_hex"] != "0x"+hex.EncodeToString([]byte("Hello from NeoX")) || msg["metadata_hex"] == msg["raw_hex"] || msg["metadata_source"] != "source" {
 		t.Fatalf("message: %v", msg)
 	}
+	// Neo X metadata carries block.timestamp seconds, equal to the log's block time.
+	if ts := metadataTime(t, msg); ts != "2025-12-10T10:21:28Z" || l.BlockTimestamp != 1765362088 {
+		t.Fatalf("metadata timestamp %s (block %d)", ts, l.BlockTimestamp)
+	}
 	if ev := msg["raw_evidence"].(map[string]any); !sameHash(ev["tx_hash"].(string), l.TxHash.Hex()) || ev["block_height"] != float64(l.BlockNumber) {
 		t.Fatalf("raw evidence: %v", ev)
 	}
@@ -201,4 +205,20 @@ func TestN3MessagePayloadFromRecordedMessageSend(t *testing.T) {
 	if msg["raw_hex"] != "0x2000" || msg["metadata_source"] != "source" || msg["metadata_hex"] == msg["raw_hex"] {
 		t.Fatalf("message: %v", msg)
 	}
+	// N3 metadata carries Runtime.getTime() milliseconds (1765362901113, the
+	// block time); the API publishes Unix seconds.
+	if ts := metadataTime(t, msg); ts != "2025-12-10T10:35:01Z" || fixture.Block.Time/1000 != 1765362901 {
+		t.Fatalf("metadata timestamp %s", ts)
+	}
+}
+
+// metadataTime returns message.metadata.timestamp as UTC RFC 3339, reading
+// it as Unix seconds.
+func metadataTime(t *testing.T, msg map[string]any) string {
+	t.Helper()
+	v, ok := msg["metadata"].(map[string]any)["timestamp"].(float64)
+	if !ok {
+		t.Fatalf("no metadata timestamp: %v", msg)
+	}
+	return time.Unix(int64(v), 0).UTC().Format(time.RFC3339)
 }

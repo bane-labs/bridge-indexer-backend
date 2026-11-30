@@ -513,3 +513,39 @@ func TestProjectionRawMessage(t *testing.T) {
 		t.Fatalf("asset: %v", a)
 	}
 }
+
+// Synthetic ABI metadata. The timestamp unit follows the origin chain, not
+// the encoding: an N3-origin message (deposit) relayed into a Neo X Store
+// keeps N3 milliseconds (1765362901113 was observed on mainnet Neo X Store
+// nonce 1) and is published in seconds; a Neo X-origin value is already
+// seconds. A message without metadata has no timestamp, never block time.
+func TestProjectionMetadataTimestampUnits(t *testing.T) {
+	word := func(v uint64) string { return fmt.Sprintf("%064x", v) }
+	abiMeta := func(ts uint64) string { return "0x" + word(0) + word(ts) + word(0) + word(1) }
+	f := newFixture(t)
+	for nonce, dir := range map[uint64]types.Direction{1: types.DirectionDeposit, 2: types.DirectionWithdrawal} {
+		f.op(types.BridgeTypeMessage, dir, nonce, "", "", types.StatusPending)
+	}
+	f.op(types.BridgeTypeMessage, types.DirectionDeposit, 3, "", "", types.StatusPending)
+	f.observe(
+		datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 1},
+			Fact: datastore.FactSettlement, Evidence: evidence("neo_x", "store-1", 20, fmt.Sprintf(`{"metadata":%q}`, abiMeta(1765362901113)))},
+		datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionWithdrawal, Nonce: 2},
+			Fact: datastore.FactMessageType, Evidence: evidence("neo_x", "send-2", 21, fmt.Sprintf(`{"metadata":%q}`, abiMeta(1765362088))), MessageType: "execute"},
+		datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 3},
+			Fact: datastore.FactSettlement, Evidence: evidence("neo_x", "root-3", 22, `{"root":"r"}`)},
+	)
+	at := func(op map[string]any) string {
+		v := op["message"].(map[string]any)["metadata"].(map[string]any)["timestamp"].(float64)
+		return time.Unix(int64(v), 0).UTC().Format(time.RFC3339)
+	}
+	if got := at(f.get(1)[0]); got != "2025-12-10T10:35:01Z" {
+		t.Fatalf("N3-origin Store metadata: %s", got)
+	}
+	if got := at(f.get(2)[0]); got != "2025-12-10T10:21:28Z" {
+		t.Fatalf("Neo X-origin metadata: %s", got)
+	}
+	if msg := f.get(3)[0]["message"].(map[string]any); msg["metadata"] != nil {
+		t.Fatalf("timestamp without metadata: %v", msg)
+	}
+}
