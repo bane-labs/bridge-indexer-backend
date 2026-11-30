@@ -270,7 +270,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "index_trusted": {
-                    "description": "Part of the recovered interval was located through the N3 event filter\nplugin's index rather than scanned (docs: N3 event filter plugin).",
+                    "description": "Deprecated: never set; index-located ranges do not count as coverage.",
                     "type": "boolean"
                 },
                 "proven": {

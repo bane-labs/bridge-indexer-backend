@@ -354,7 +354,7 @@ func TestRecoveryRequiredFailureCommitsNothing(t *testing.T) {
 func TestRecoveryN3EventFilterLocator(t *testing.T) {
 	f := loadRecoveryFixture(t)
 	ctx := context.Background()
-	t.Run("located range fetches only listed blocks", func(t *testing.T) {
+	t.Run("located range fetches only listed blocks and stays unverified", func(t *testing.T) {
 		store, opStore := openRecoveryStore(t)
 		replayRecoveryCase(t, f, "ndmeme_27_n3_located", store, opStore)
 		ops, _ := opStore.GetOperationsByNonce(27)
@@ -362,19 +362,32 @@ func TestRecoveryN3EventFilterLocator(t *testing.T) {
 			t.Fatalf("located source operation: %+v", ops)
 		}
 		st := mustStatus(t, opStore, "neo_n3")
-		if !st.Complete || st.Manifest.TrustedIndex != EventFilterIndex || st.Manifest.LocatedBlocks != 201 {
+		m := st.Manifest
+		if !st.Contiguous || st.Complete || st.UnverifiedBlocks != 201 || m.TrustedIndex != datastore.EventFilterLocator || m.LocatedBlocks != 201 ||
+			len(m.UnverifiedRanges) != 1 || m.UnverifiedRanges[0] != (datastore.BlockRange{From: 13051400, To: 13051600}) {
 			t.Fatalf("status: %+v", st)
 		}
 	})
-	t.Run("outside the live window every block is scanned", func(t *testing.T) {
-		store, opStore := openRecoveryStore(t)
-		replayRecoveryCase(t, f, "ndmeme_27_n3_replayed", store, opStore)
-		m, _ := opStore.GetRecoveryManifest("neo_n3")
-		if ops, _ := opStore.GetOperationsByNonce(27); len(ops) != 1 || m.LocatedBlocks != 0 {
-			t.Fatalf("full scan expected: ops %+v, located %d", ops, m.LocatedBlocks)
-		}
-		if st := mustStatus(t, opStore, "neo_n3"); !st.Complete || st.IndexTrusted {
-			t.Fatalf("status: %+v", st)
+	t.Run("liveIndexedFrom and replayedUpTo are not proof of coverage", func(t *testing.T) {
+		// The operator's status shape: replay overlapping a live window from 0.
+		for _, live := range []*uint32{nil, new(uint32)} {
+			store, opStore := openRecoveryStore(t)
+			srv, _ := rpcServer(t, "", f.Exchanges[chainN3])
+			r := newFixtureRecoverer(t, chainN3, srv.URL, store, opStore)
+			filter := eventFilterFor("live")
+			filter.upstream, filter.liveFrom, filter.replayedUpTo, filter.last = srv.URL, live, ptr(uint32(15119836)), 15332245
+			filter.hashes = knownHash(t, r, 13051516)
+			useFakeEventFilter(t, r, filter)
+			if err := r.Begin(ctx, 13051516, 13051516, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Run(ctx, RecoveryRunOptions{Batch: 100}, nil); err != nil {
+				t.Fatal(err)
+			}
+			st := mustStatus(t, opStore, "neo_n3")
+			if ops, _ := opStore.GetOperationsByNonce(27); len(ops) != 1 || st.Manifest.LocatedBlocks != 1 || st.UnverifiedBlocks != 1 || st.Complete {
+				t.Fatalf("liveIndexedFrom %v: ops %+v, status %+v", live, ops, st)
+			}
 		}
 	})
 	t.Run("a plugin failing its positive control is not used", func(t *testing.T) {
@@ -435,12 +448,131 @@ func TestRecoveryN3EventFilterLocator(t *testing.T) {
 			t.Fatal("trust changed on an existing manifest")
 		}
 	})
+	t.Run("a legacy live-index manifest is not resumed by begin and never locates", func(t *testing.T) {
+		store, opStore := openRecoveryStore(t)
+		srv, _ := rpcServer(t, "", f.Exchanges[chainN3])
+		r := newFixtureRecoverer(t, chainN3, srv.URL, store, opStore)
+		hash, err := r.ResolveTarget(ctx, 13051516)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := opStore.BeginRecovery(datastore.RecoveryManifest{Chain: chainN3, TrustedIndex: datastore.LegacyEventFilterIndex, WatchedContracts: r.contracts,
+			ImplementationRanges: r.implementations(), RequiredPaths: datastore.BaseRecoveryPaths(chainN3), StartHeight: 13051516, TargetHeight: 13051516, TargetHash: hash, NextHeight: 13051516}); err != nil {
+			t.Fatal(err)
+		}
+		filter := eventFilterFor("live")
+		filter.upstream = srv.URL
+		useFakeEventFilter(t, r, filter)
+		if err := r.Begin(ctx, 13051516, 13051516, true); err == nil || !strings.Contains(err.Error(), "earlier version") {
+			t.Fatalf("legacy manifest resumed: %v", err)
+		}
+		if err := r.Run(ctx, RecoveryRunOptions{Batch: 100}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := opStore.GetRecoveryManifest(chainN3); filter.queries != 0 || m.LocatedBlocks != 0 || !m.Contiguous() {
+			t.Fatalf("legacy manifest located: queries %d, manifest %+v", filter.queries, m)
+		}
+	})
 	t.Run("Neo X cannot trust the N3 index", func(t *testing.T) {
 		store, opStore := openRecoveryStore(t)
 		srv, _ := rpcServer(t, "", f.Exchanges[chainNeoX])
 		r := newFixtureRecoverer(t, chainNeoX, srv.URL, store, opStore)
 		if err := r.Begin(ctx, ndmemeDestBlk, ndmemeDestBlk, true); err == nil {
 			t.Fatal("event filter accepted for Neo X")
+		}
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// knownHash answers the fake plugin node's getblockhash for height with the
+// hash the recoverer resolves from the recorded block.
+func knownHash(t *testing.T, r *Recoverer, height uint64) map[uint32]string {
+	t.Helper()
+	hash, err := r.ResolveTarget(context.Background(), height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[uint32]string{uint32(height): hash}
+}
+
+// Locator recovery over recorded mainnet N3 block 6,818,342 (NEO withdrawal
+// 11; the legacy source record is synthesized, test data). Verified positive
+// facts are served while coverage stays unproven; a candidate the plugin
+// misses stays unknown, never negative; handoff is refused; live indexing
+// resumes from its own checkpoint without one.
+func TestLocatorRecoveryKeepsPositivesAndUnknowns(t *testing.T) {
+	f := loadRecoveryFixture(t)
+	ctx := context.Background()
+	run := func(t *testing.T, listed bool) (*datastore.Store, *datastore.OperationStore) {
+		store, opStore := openRecoveryStore(t)
+		stuck := &types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionWithdrawal, Nonce: 11, SourceChain: "neo_x", DestinationChain: "neo_n3",
+			TokenContract: &neoWithdrawal11.SourceToken, DestTokenContract: &neoWithdrawal11.DestinationToken, Status: types.StatusStuck, SourceTxHash: "synthesized-source"}
+		if err := opStore.SaveOperation(stuck); err != nil {
+			t.Fatal(err)
+		}
+		srv, _ := rpcServer(t, "", f.Exchanges[chainN3])
+		r := newFixtureRecoverer(t, chainN3, srv.URL, store, opStore)
+		filter := eventFilterFor("live")
+		filter.upstream = srv.URL
+		if listed {
+			filter.blocks["0x"+mainnetN3TokenBridge] = append(filter.blocks["0x"+mainnetN3TokenBridge], 6818342)
+			filter.txs[6818342] = neo11Tx
+		}
+		filter.hashes = knownHash(t, r, 6818342)
+		useFakeEventFilter(t, r, filter)
+		if err := r.Begin(ctx, 6818342, 6818342, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Run(ctx, RecoveryRunOptions{Batch: 100}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if st := mustStatus(t, opStore, "neo_n3"); st.Complete || st.UnverifiedBlocks != 1 {
+			t.Fatalf("status: %+v", st)
+		}
+		return store, opStore
+	}
+
+	t.Run("listed block: settled and executed, coverage unproven", func(t *testing.T) {
+		store, opStore := run(t, true)
+		op := pick(t, serveOperations(t, store, opStore, 11), types.BridgeTypeToken, types.DirectionWithdrawal)
+		if op["settlementStatus"] != "settled" || op["executionStatus"] != "executed" || !sameHash(op["execution_tx_hash"].(string), neo11Tx) {
+			t.Fatalf("positive facts hidden: %v", op)
+		}
+		if c := op["lifecycle"].(map[string]any)["coverage"].(map[string]any); c["proven"] != false || !strings.Contains(c["reason"].(string), "index-located") {
+			t.Fatalf("coverage: %v", c)
+		}
+
+		// Restart live indexing: no handoff, no checkpoint reset. The checkpoint
+		// at the target lets the live indexer resume after it; handoff is refused.
+		if err := store.SaveIndexerState(&types.IndexerState{Chain: chainN3, LastBlockHeight: 6818342}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := opStore.MarkRecoveryHandoff(chainN3, 6818342); err == nil {
+			t.Fatal("handoff of index-located coverage accepted")
+		}
+		if err := store.CheckLiveStart(chainN3, 6818343); err != nil {
+			t.Fatalf("live restart blocked: %v", err)
+		}
+		if err := store.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: chainN3, LastBlockHeight: 6818343}, nil, nil, nil); err != nil {
+			t.Fatalf("live checkpoint after recovery: %v", err)
+		}
+		op = pick(t, serveOperations(t, store, opStore, 11), types.BridgeTypeToken, types.DirectionWithdrawal)
+		if op["executionStatus"] != "executed" || op["lifecycle"].(map[string]any)["coverage"].(map[string]any)["proven"] != false {
+			t.Fatalf("after live restart: %v", op)
+		}
+	})
+
+	t.Run("missed candidate stays unknown", func(t *testing.T) {
+		store, opStore := run(t, false)
+		op := pick(t, serveOperations(t, store, opStore, 11), types.BridgeTypeToken, types.DirectionWithdrawal)
+		for _, k := range []string{"settlementStatus", "executionStatus"} {
+			if _, ok := op[k]; ok {
+				t.Fatalf("%s published for a block the locator missed: %v", k, op)
+			}
+		}
+		if op["status"] != "stuck" {
+			t.Fatalf("legacy status changed: %v", op)
 		}
 	})
 }

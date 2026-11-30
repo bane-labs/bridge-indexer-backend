@@ -32,8 +32,6 @@ func TestCaptureRecoveryFixtures(t *testing.T) {
 			// Located through a (fake) event filter: only the boundaries and
 			// the listed block are fetched from mainnet.
 			"ndmeme_27_n3_located": {Chain: chainN3, Start: 13051400, Target: 13051600, EventFilter: "live"},
-			// The same block, but in the fake plugin's replayed history.
-			"ndmeme_27_n3_replayed": {Chain: chainN3, Start: 13051516, Target: 13051516, EventFilter: "replayed"},
 			// Native bridge before and after each chain's 3.0.0 activation.
 			"neox_gas_pre_3_0":         {Chain: chainNeoX, Start: 5296, Target: 5511},
 			"neox_gas_claimable_958":   {Chain: chainNeoX, Start: 1270711, Target: 1270711},

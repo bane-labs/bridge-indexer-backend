@@ -69,10 +69,6 @@ func TestEventFilterUsesOnlyThePluginEndpoint(t *testing.T) {
 	if want := []uint32{12, 13, 40, 41, 42, 500}; len(got) != len(want) || got[0] != 12 || got[5] != 500 {
 		t.Fatalf("blocks %v, want %v", got, want)
 	}
-	st, _ := f.Status(context.Background())
-	if !st.LiveCovers(10, 1000) || st.LiveCovers(9, 20) || st.LiveCovers(500, 1001) {
-		t.Fatalf("live window: %+v", st)
-	}
 	if _, err := NewEventFilter(context.Background(), []string{backup.URL}, logger); err == nil {
 		t.Fatal("backup without the plugin accepted")
 	}
@@ -81,6 +77,14 @@ func TestEventFilterUsesOnlyThePluginEndpoint(t *testing.T) {
 	}
 	if err := f.Verify(context.Background(), []string{"aa"}); err != nil {
 		t.Fatalf("positive control: %v", err)
+	}
+	// A listed entry whose application log lacks the contract (as the
+	// plugin's replay can leave behind) moves on to the next candidates.
+	if err := f.Verify(context.Background(), []string{"bb", "aa"}); err != nil {
+		t.Fatalf("positive control stopped at a failing candidate: %v", err)
+	}
+	if err := f.Verify(context.Background(), []string{"bb"}); err == nil {
+		t.Fatal("positive control passed without a verified notification")
 	}
 	if h, err := f.BlockHash(context.Background(), 12); err != nil || h != fmt.Sprintf("%064x", 12) {
 		t.Fatalf("block hash: %s %v", h, err)
