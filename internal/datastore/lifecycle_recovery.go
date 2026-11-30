@@ -283,6 +283,8 @@ func (os *OperationStore) RecoveryStatus(chain string) (*RecoveryStatus, error) 
 		h := live.LastBlockHeight
 		st.LiveCheckpoint = &h
 		switch {
+		case m.HandedOffAt != nil:
+			// Handed off: live indexing extends the interval; nothing to extend.
 		case h > m.TargetHeight:
 			st.Blocking = append(st.Blocking, fmt.Sprintf("live checkpoint %d is beyond target %d; extend the target to the checkpoint", h, m.TargetHeight))
 		case h < m.TargetHeight:

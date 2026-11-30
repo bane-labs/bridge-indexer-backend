@@ -113,6 +113,9 @@ func (idx *N3Indexer) Start(ctx context.Context) error {
 		idx.logger.Info("Resuming N3 indexer", "from_height", startHeight)
 	} else {
 		startHeight = uint32(idx.startBlock)
+		if err := idx.store.CheckLiveStart(chainN3, uint64(startHeight)); err != nil {
+			return err
+		}
 		idx.logger.Info("Starting N3 indexer", "from_height", startHeight)
 	}
 

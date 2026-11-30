@@ -261,7 +261,10 @@ func runRecoverHandoff(e *recoverEnv) error {
 	if err != nil {
 		return err
 	}
-	e.logger.Info("Recovery handed off to live indexing", "chain", m.Chain, "handed_off_at", *m.HandedOffAt)
+	e.logger.Info("Recovery handed off to live indexing", "chain", m.Chain, "handed_off_at", *m.HandedOffAt, "index_trusted", m.LocatedBlocks > 0)
+	if m.LocatedBlocks > 0 {
+		e.logger.Warn("Negative API conclusions for this chain now rest on the event filter plugin index for located blocks", "located_blocks", m.LocatedBlocks)
+	}
 	return printRecoveryStatus(e.opStore, recoverFlags.chain)
 }
 

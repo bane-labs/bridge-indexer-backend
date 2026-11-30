@@ -119,6 +119,9 @@ func (idx *NeoXIndexer) Start(ctx context.Context) error {
 		idx.logger.Info("Resuming NeoX indexer", "from_height", startHeight)
 	} else {
 		startHeight = idx.startBlock
+		if err := idx.store.CheckLiveStart(chainNeoX, uint64(startHeight)); err != nil {
+			return err
+		}
 		idx.logger.Info("Starting NeoX indexer", "from_height", startHeight)
 	}
 
