@@ -144,8 +144,14 @@ func decodeNeoXLifecycleTransaction(logs []ethtypes.Log, tokenBridge, messageBri
 			if err != nil {
 				return nil, err
 			}
+			message, err := readDynamicBytes(l.Data, 1)
+			if err != nil {
+				return nil, err
+			}
 			kind := []string{"execute", "store", "return"}[mt]
-			out = append(out, lifecycleObs(datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionWithdrawal, Nonce: n}, datastore.FactMessageType, eventEvidence(l, blockTime, map[string]string{"metadata": fmt.Sprintf("0x%x", metadata)}), kind))
+			id := datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionWithdrawal, Nonce: n}
+			out = append(out, lifecycleObs(id, datastore.FactMessageType, eventEvidence(l, blockTime, map[string]string{"metadata": fmt.Sprintf("0x%x", metadata)}), kind),
+				lifecycleObs(id, datastore.FactMessagePayload, eventEvidence(l, blockTime, map[string]string{"message": fmt.Sprintf("0x%x", message)}), ""))
 		}
 		// Gas* (before 3.0.0) and Native* carry the same fields for the native bridge.
 		switch sig {

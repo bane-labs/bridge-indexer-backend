@@ -9,21 +9,25 @@ import (
 
 // readFirstDynamicBytes returns the first ABI-encoded `bytes` argument in data.
 // data is the non-indexed ABI tail for MessageSend(uint256,address,bytes,bytes,bytes32,bytes32).
-func readFirstDynamicBytes(data []byte) ([]byte, error) {
-	if len(data) < 64 {
+func readFirstDynamicBytes(data []byte) ([]byte, error) { return readDynamicBytes(data, 0) }
+
+// readDynamicBytes returns the ABI-encoded `bytes` whose head word is at
+// index i of data (MessageSend: 0 metadata, 1 message).
+func readDynamicBytes(data []byte, i int) ([]byte, error) {
+	if len(data) < 32*(i+1)+32 {
 		return nil, fmt.Errorf("MessageSend data too short")
 	}
-	off := new(big.Int).SetBytes(data[0:32]).Uint64()
-	if int(off)+32 > len(data) {
+	offset := new(big.Int).SetBytes(data[32*i : 32*i+32])
+	if !offset.IsUint64() || offset.Uint64() > uint64(len(data))-32 {
 		return nil, fmt.Errorf("invalid MessageSend offset")
 	}
-	length := new(big.Int).SetBytes(data[off : off+32]).Uint64()
+	off := offset.Uint64()
+	length := new(big.Int).SetBytes(data[off : off+32])
 	start := off + 32
-	end := start + length
-	if end > uint64(len(data)) {
+	if !length.IsUint64() || length.Uint64() > uint64(len(data))-start {
 		return nil, fmt.Errorf("invalid MessageSend bytes length")
 	}
-	return data[start:end], nil
+	return data[start : start+length.Uint64()], nil
 }
 
 // readAMBMessageType reads AMBTypes.MessageType from the first word of ABI-encoded metadata.

@@ -56,6 +56,13 @@ type MessageInfo struct {
 	MetadataHex string `json:"metadata_hex,omitempty"`
 	// Decoded metadata.
 	Metadata *MessageMetadata `json:"metadata,omitempty"`
+	// The raw message bytes (the MessageSend message argument, not its
+	// metadata or any execution result), hex with 0x prefix. "0x" is an
+	// observed empty message. Absent: unknown (not indexed yet).
+	RawHex *string `json:"raw_hex,omitempty"`
+	// The source MessageSend event raw_hex was read from (payload omitted).
+	// Present with raw_hex.
+	RawEvidence *Evidence `json:"raw_evidence,omitempty"`
 }
 
 // MessageMetadata is the decoded AMB message metadata.
@@ -210,6 +217,17 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 
 	if op.BridgeType == types.BridgeTypeMessage {
 		out.Message = messageInfo(l)
+		if l.MessagePayload != nil {
+			b, err := datastore.MessagePayloadBytes(l.MessagePayload)
+			if err != nil {
+				return out, err
+			}
+			raw, ev := "0x"+hex.EncodeToString(b), evidenceView(l.MessagePayload)
+			ev.Payload = nil
+			out.Message.RawHex, out.Message.RawEvidence = &raw, ev
+		} else {
+			out.Lifecycle.Unknown = append(out.Lifecycle.Unknown, "message.raw_hex")
+		}
 	}
 	executed := func(e *datastore.LifecycleEvidence) {
 		out.ExecutionStatus, out.ExecutionTxHash = strPtr("executed"), strPtr(e.TxHash)

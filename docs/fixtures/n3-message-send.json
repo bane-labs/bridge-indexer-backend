@@ -1,0 +1,84 @@
+{
+  "description": "Neo N3 mainnet MessageSend (MessageBridge 0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11), nonce 1, recorded verbatim on 2026-11-30 from http://seed1.neo.org:10332. Located from the Neo X Store of the same nonce (block 4993932, tx 0x00a98fb0b374dc77489905f672bf9c85f7b5a56f138e917e9ef5a58dc524d50a) via its metadata timestamp.",
+  "endpoint": "http://seed1.neo.org:10332",
+  "block": {
+    "hash": "0x6606069c85773ed96a46295e10e64535dd7fa4888850afa5302484b8b286642d",
+    "index": 8484786,
+    "time": 1765362901113
+  },
+  "applicationlog_request": {
+    "method": "getapplicationlog",
+    "params": [
+      "0xae533f74a22a33827718b14ebc083df8f3425f1a396e8a2cf7cebfe104311a57"
+    ]
+  },
+  "applicationlog": {
+    "txid": "0xae533f74a22a33827718b14ebc083df8f3425f1a396e8a2cf7cebfe104311a57",
+    "executions": [
+      {
+        "trigger": "Application",
+        "vmstate": "HALT",
+        "exception": null,
+        "gasconsumed": "1368832",
+        "stack": [
+          {
+            "type": "Integer",
+            "value": "1"
+          }
+        ],
+        "notifications": [
+          {
+            "contract": "0xd2a4cff31913016155e38e474a2c06d08be276cf",
+            "eventname": "Transfer",
+            "state": {
+              "type": "Array",
+              "value": [
+                {
+                  "type": "ByteString",
+                  "value": "jIn+fYTRVFUHu+ga9L19pkTVP70="
+                },
+                {
+                  "type": "ByteString",
+                  "value": "Eb3I1cvcZnrOwdLy4kpI953FnN4="
+                },
+                {
+                  "type": "Integer",
+                  "value": "10000000"
+                }
+              ]
+            }
+          },
+          {
+            "contract": "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11",
+            "eventname": "MessageSend",
+            "state": {
+              "type": "Array",
+              "value": [
+                {
+                  "type": "Integer",
+                  "value": "1"
+                },
+                {
+                  "type": "ByteString",
+                  "value": "QAQhAQIhBnkg1AebASgUbIw5y/fAzvhGWdknfVhtamsues4hAQI="
+                },
+                {
+                  "type": "ByteString",
+                  "value": "IAA="
+                },
+                {
+                  "type": "ByteString",
+                  "value": "cdv0qyrDEVddqwJHfE3UvIMniWw88iHOJF8UjNsIdgY="
+                },
+                {
+                  "type": "ByteString",
+                  "value": "MJj4VqevJnuyR1EJkvCMjbzSt7jnAFIIkfF5/AE6b0w="
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

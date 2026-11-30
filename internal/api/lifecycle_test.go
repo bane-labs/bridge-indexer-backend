@@ -311,7 +311,7 @@ func TestProjectionMessageTypesAndExecution(t *testing.T) {
 	f.observe(datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 6},
 		Fact: datastore.FactExecution, Evidence: evidence("neo_x", "exec-6", 26, `{"success":true,"return_data":"0x"}`)})
 	if op := f.get(6)[0]; op["executionStatus"] != "executed" || op["execution_tx_hash"] != "exec-6" || op["message"].(map[string]any)["type"] != nil ||
-		!slices.Equal(unknown(op), []string{"settlementStatus", "message.type"}) {
+		!slices.Equal(unknown(op), []string{"settlementStatus", "message.raw_hex", "message.type"}) {
 		t.Fatalf("execution without type evidence: %v", op)
 	}
 	none := f.get(5)[0]
@@ -466,5 +466,50 @@ func TestEVMMetadataDecoding(t *testing.T) {
 	}
 	if typ, m := decodeEVMMetadata(append(word(9), make([]byte, 64)...)); typ != "" || m != nil {
 		t.Fatal("invalid type accepted")
+	}
+}
+
+// Raw message bytes are their own field: "0x" for an observed empty message,
+// absent (and listed unknown) when not indexed, never taken from metadata or
+// an execution result. Synthetic evidence.
+func TestProjectionRawMessage(t *testing.T) {
+	f := newFixture(t)
+	send := func(dir types.Direction, nonce uint64, chain, message string) {
+		f.op(types.BridgeTypeMessage, dir, nonce, "", "", types.StatusPending)
+		id := datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: dir, Nonce: nonce}
+		e := evidence(chain, fmt.Sprintf("send-%s-%d", dir, nonce), 5, `{"metadata":"0x00"}`)
+		obs := []datastore.LifecycleObservation{{Identity: id, Fact: datastore.FactMessageType, Evidence: e, MessageType: "execute"}}
+		if message != "" {
+			e.Payload = json.RawMessage(fmt.Sprintf(`{"message":%q}`, message))
+			obs = append(obs, datastore.LifecycleObservation{Identity: id, Fact: datastore.FactMessagePayload, Evidence: e})
+		}
+		f.observe(obs...)
+	}
+	send(types.DirectionDeposit, 1, "neo_n3", "0xcafe")
+	send(types.DirectionWithdrawal, 1, "neo_x", "0x")
+	send(types.DirectionDeposit, 2, "neo_n3", "") // type known, payload never observed
+	f.observe(datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 1},
+		Fact: datastore.FactExecution, Evidence: evidence("neo_x", "exec-1", 9, `{"success":true,"return_data":"0xbeef"}`)})
+
+	ops := f.get(1)
+	dep := find(t, ops, types.BridgeTypeMessage, types.DirectionDeposit, "")["message"].(map[string]any)
+	if dep["raw_hex"] != "0xcafe" || dep["metadata_hex"] != "0x00" {
+		t.Fatalf("deposit message: %v", dep)
+	}
+	if ev := dep["raw_evidence"].(map[string]any); ev["tx_hash"] != "send-deposit-1" || ev["chain"] != "neo_n3" || ev["payload"] != nil {
+		t.Fatalf("raw evidence: %v", ev)
+	}
+	w := find(t, ops, types.BridgeTypeMessage, types.DirectionWithdrawal, "")
+	if w["message"].(map[string]any)["raw_hex"] != "0x" || slices.Contains(unknown(w), "message.raw_hex") {
+		t.Fatalf("observed empty message: %v", w)
+	}
+	missing := f.get(2)[0]
+	if _, ok := missing["message"].(map[string]any)["raw_hex"]; ok || !slices.Contains(unknown(missing), "message.raw_hex") {
+		t.Fatalf("unknown message: %v", missing)
+	}
+	// Assets have no message object at all.
+	f.op(types.BridgeTypeNative, types.DirectionDeposit, 3, "", "", types.StatusPending)
+	if a := f.get(3)[0]; a["message"] != nil || slices.Contains(unknown(a), "message.raw_hex") {
+		t.Fatalf("asset: %v", a)
 	}
 }

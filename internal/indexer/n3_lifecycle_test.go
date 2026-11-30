@@ -3,6 +3,7 @@ package indexer
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"strings"
@@ -160,6 +161,7 @@ func TestN3CheckpointRollbackAndRetry(t *testing.T) {
 	}
 }
 
+// Synthetic notifications.
 func TestN3MessageStoreAndSourceType(t *testing.T) {
 	message, _ := util.Uint160DecodeStringLE(testMessageBridgeHash)
 	metadata, err := stackitem.Serialize(stackitem.NewArray([]stackitem.Item{n3Int(1), n3Int(100), n3Bytes(2, 20)}))
@@ -168,8 +170,22 @@ func TestN3MessageStoreAndSourceType(t *testing.T) {
 	}
 	source := n3Event(message, "MessageSend", n3Int(12), stackitem.NewByteArray(metadata), n3Bytes(1, 2), n3Bytes(2, 32), n3Bytes(3, 32))
 	sourceObs := n3Fixture(t, source)
-	if len(sourceObs) != 1 || sourceObs[0].MessageType != "store" || sourceObs[0].Identity.Direction != types.DirectionDeposit {
+	if len(sourceObs) != 2 || sourceObs[0].MessageType != "store" || sourceObs[0].Identity.Direction != types.DirectionDeposit {
 		t.Fatalf("wrong source type: %+v", sourceObs)
+	}
+	// The raw message (item 2) is its own fact; the type evidence payload is unchanged.
+	if p := sourceObs[1]; p.Fact != datastore.FactMessagePayload || p.Identity != sourceObs[0].Identity || string(p.Evidence.Payload) != `{"message":"0x0101"}` ||
+		string(sourceObs[0].Evidence.Payload) != fmt.Sprintf(`{"metadata":"%x"}`, metadata) {
+		t.Fatalf("message payload: %+v", sourceObs)
+	}
+	// An empty message is observed as empty; a Null item leaves it unknown.
+	empty := n3Fixture(t, n3Event(message, "MessageSend", n3Int(13), stackitem.NewByteArray(metadata), stackitem.NewByteArray(nil), n3Bytes(2, 32), n3Bytes(3, 32)))
+	if len(empty) != 2 || string(empty[1].Evidence.Payload) != `{"message":"0x"}` {
+		t.Fatalf("empty message: %+v", empty)
+	}
+	null := n3Fixture(t, n3Event(message, "MessageSend", n3Int(14), stackitem.NewByteArray(metadata), stackitem.Null{}, n3Bytes(2, 32), n3Bytes(3, 32)))
+	if len(null) != 1 || null[0].Fact != datastore.FactMessageType {
+		t.Fatalf("null message: %+v", null)
 	}
 	relay := n3Event(message, "EvmToNeoRootUpdate", n3Int(12), n3Bytes(4, 32))
 	store := n3Event(message, "Store", n3Int(12), stackitem.NewByteArray(metadata))
