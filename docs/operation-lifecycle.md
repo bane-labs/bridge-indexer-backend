@@ -189,9 +189,33 @@ Add these operation fields to the existing list and single-nonce responses. The 
 
 Native operations use the same execution fields as token operations. A new, unrelayed asset operation or executable message has `settlementStatus = not_settled`, `executionStatus = not_executed`, and null destination provenance. Store/result messages have null execution status and hash before and after arrival. Immediate distribution can have identical settlement and execution transaction hashes.
 
-Unknown message types or incomplete historical coverage must not be guessed. Publish the new lifecycle projection only when the record has sufficient decoded provenance and recovery coverage through its current destination processing watermark to establish it. Otherwise omit the whole projection and retain the legacy fields. A missing event during an incomplete historical scan is not evidence that execution did not happen. After verified recovery and continuous live coverage, absence of execution evidence establishes `not_executed` as of that watermark. Token execution coverage includes silent successful claim calls, as specified above.
+### Implemented projection
 
-Retain source fields, token identities, amounts, pagination, `status`, `completion_timestamp`, `dest_tx_hash`, and `dest_block_height` during rollout. Add optional `settlementStatus` and `executionStatus` query filters and retain the existing `status` filter.
+`GET /operations` and `GET /operations/{nonce}` return every legacy field unchanged and add, per operation:
+
+| Field | Meaning |
+| --- | --- |
+| `settlementStatus` | `settled` when arrival evidence exists (root update or per-message Store on the destination chain). `not_settled` only when destination coverage is proven (see below). Absent: unknown. |
+| `settledAt`, `settlement_tx_hash` | Block time and transaction of the original arrival. Present with `settlementStatus`; null when `not_settled`. Never replaced by a later claim or execution. |
+| `executionStatus` | `executed` with distribution, claim or message execution evidence (a failed target result is still executed). `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
+| `execution_tx_hash` | The distribution, claim or execution transaction. Present with `executionStatus`; null unless executed. It can equal `settlement_tx_hash` for immediate distribution. |
+| `message` | Message operations: `type` (`execute`, `store`, `return`; absent when unknown), `metadata_hex`, decoded `metadata` (`timestamp` in seconds, `sender`, `store_result` or `related_message_nonce`) and `metadata_source` (`source` MessageSend or `destination_store`). Metadata uses the emitting chain's encoding: ABI on Neo X, StdLib serialization on N3. An N3 metadata sender is the Hash160 in little-endian hex; for a Neo X sender these are the bytes of its address. |
+| `lifecycle` | The evidence behind the fields: `settlement`, `distribution`, `claimable`, `claim` and `execution`, each with kind, chain, contract, implementation, block height and hash, transaction, block time, position and payload (claimable recipient/amount, execution result), or null. Also `coverage` of the destination chain, and `unknown`, the projection fields that are absent for lack of evidence or coverage. |
+
+Rules:
+
+- Values come only from lifecycle evidence. Legacy `status`, `dest_tx_hash`, `completion_timestamp`, `amb_message_type` and synthetic directional state are never used. A legacy-completed operation without evidence stays unknown.
+- Each operation is read by its direction and exact token pair. A legacy token record without both token contracts has no evidence.
+- Negative conclusions (`not_settled`, `not_executed`) require proven destination coverage: a complete recovery from the bridge deployment, recorded with `recover handoff` (live checkpoint equal to the target), with the live checkpoint at or beyond it. Coverage then extends to the live checkpoint. For a claimable, `not_executed` additionally requires no unresolved claim of that operation and, for Neo X token claims (silent `claimToken`), no claim gap since the claimable. Until then, before, during and after an incomplete recovery, those fields are absent and listed in `lifecycle.unknown`. Production recovery has not run, so today every negative is unknown.
+- Message type comes from the source MessageSend evidence, or else from the destination Store metadata, which carries the same bytes. When neither is available the type is unknown, and so is execution unless `Execution` evidence exists (only executable messages execute).
+- Requests read one lifecycle key per returned operation and the destination coverage once per chain; claim gaps are read only for a Neo X token claimable that could be `not_executed`, and the (normally empty) set of unresolved N3 claims at most once per request. No RPC is made.
+
+Not yet provided:
+
+- The raw message bytes (frontend #6's "message in hex"). They are not indexed; doing so needs a new evidence field written by live indexing and recovery.
+- `settlementStatus` and `executionStatus` query filters. Filtering needs the projection of every operation, a full scan per request, until a status index exists.
+
+The OpenAPI schema `internal_api.Operation` includes every legacy `BridgeOperation` property and replaces the former `BridgeOperation` definition in the operation responses. JSON object keys are now emitted in sorted order.
 
 The legacy fields retain their existing projection for older consumers, including the current pending/completed/stuck transitions and completion transaction behavior. New root-update observations alone must not silently change the legacy meaning of completed. A later claim may continue to update the legacy completion transaction while the new settlement transaction remains the original relay transaction. Legacy synthetic completion stays confined to the compatibility projection.
 
@@ -267,6 +291,7 @@ The network is a property of the whole endpoint list, not of one connection. The
 | `recover begin --chain C --start S --target T` | Creates the manifest for `[S, T]` in chain C's heights. `T` is a height, `head` or `checkpoint` (the live checkpoint). The target must exist on C now and its hash is captured from C. Rerunning with the same bounds resumes; different bounds are refused. |
 | `recover run --chain C [--batch N] [--max-blocks M] [--concurrency K] [--claim-scan]` | Replays from the watermark. Each range of at most N blocks is committed atomically; `--max-blocks` bounds one invocation. On Neo X the default is event-only: one bounded `eth_getLogs` per range over the Bridge and MessageBridge addresses (N defaults to 100,000; an `eth_getLogs` failure halves the range down to 1,000 without committing, and successes grow it back), plus a receipt for every transaction with a bridge log and a header for every block with one. No other block is fetched, and the whole range is recorded as `claims_deferred`. `--claim-scan` restores the per-block silent-claim scan of live indexing (N defaults to 250; every block is fetched, and traced when the endpoint can). K bounds parallel header and block fetches (default 1); the public endpoint answers HTTP 429 even at 3, so raise K only on a dedicated node. N3 defaults to 100. Ctrl-C or an error keeps the last committed range. Rerun to resume. Before starting it re-checks the target hash against C and the configured contracts against the manifest. |
 | `recover extend --chain C --target T` | Raises the target, keeping progress. A target can never be lowered or re-hashed. |
+| `recover handoff --chain C` | At cutover, after `status` reports `handoff ready` and immediately before restarting the server, records that live indexing takes over at the target (mainnet only; the replay must have started at the bridge deployment). The API publishes negative conclusions for C only after this. A handed-off recovery cannot be extended. |
 | `recover claims --chain neo_x` | Reconciles silent token claims through the committed height H from contract state (see below). Safe to rerun; the result replaces the previous reconciliation. |
 | `recover status [--chain C] [--json]` | Opens the database read-only (only while neither the server nor `recover run` has it open) and prints start, target, committed height, live checkpoint, counts, gap blocks, unresolved claims, `contiguous`, `complete`, `handoff ready`, and the blocking reasons. |
 
@@ -300,7 +325,7 @@ Native claims and message executions emit logs, so event-only ranges cover them.
 
 1. Rehearse on a copy: copy the stopped database, then on the copy run `begin` for each chain with `--start` at that chain's bridge deployment height (Neo X `0`, N3 `5751638`) and `--target head`, `run` to completion, `recover claims --chain neo_x`, and `status`. Record durations, gap blocks and unresolved claims. Check the incident examples below in the copy's API. Discard the copy; its progress does not carry over.
 2. Production, possibly in several maintenance windows: stop the server, back up the database, `begin` with the same start heights and `--target checkpoint`, then `run --max-blocks N` sized to the window, and restart the server. Repeat `run` in later windows; the manifest persists.
-3. Cutover: stop the server, back up, `extend --target checkpoint` on each chain (the live indexer advanced meanwhile), `run` to the target, `recover claims --chain neo_x`, then `status`. Restart only when each chain is `handoff ready`. If Neo X claims stay unresolved (for example an indirect claim without a tracing endpoint) and that limitation is accepted, those claim outcomes stay unknown, not `not_executed`.
+3. Cutover: stop the server, back up, `extend --target checkpoint` on each chain (the live indexer advanced meanwhile), `run` to the target, `recover claims --chain neo_x`, then `status`. When each chain is `handoff ready`, run `recover handoff` for it and restart the server. If Neo X claims stay unresolved (for example an indirect claim without a tracing endpoint) and that limitation is accepted, those claim outcomes stay unknown, not `not_executed`.
 4. Rollback: stop the server and restore the backup. Recovery writes are additive and keyed, so a partial recovery can also be resumed instead.
 
 
