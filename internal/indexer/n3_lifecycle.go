@@ -397,6 +397,19 @@ func decodeN3LifecycleTransaction(notifications []n3Notification, tokenBridge, m
 			}
 			id := datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: nonce}
 			add(id, datastore.FactMessageType, evidence, typ)
+			// A Null message is not bytes; leave the payload unknown rather than
+			// guess that it was empty.
+			if _, null := items[2].(stackitem.Null); !null {
+				message, err := items[2].TryBytes()
+				if err != nil {
+					return nil, fmt.Errorf("MessageSend message: %w", err)
+				}
+				payload, err := n3Evidence(e, n.position, blockHash, txHash, height, timestamp, map[string]string{"message": fmt.Sprintf("0x%x", message)})
+				if err != nil {
+					return nil, err
+				}
+				add(id, datastore.FactMessagePayload, payload, "")
+			}
 		}
 	}
 	keys := make([]uint64, 0, len(groups))

@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,17 +74,22 @@ type OperationLifecycle struct {
 	Execution           *LifecycleEvidence `json:"execution,omitempty"`
 	MessageType         *string            `json:"message_type,omitempty"` // execute, store, return
 	MessageTypeEvidence *LifecycleEvidence `json:"message_type_evidence,omitempty"`
+	// MessagePayload is the source MessageSend event carrying the raw message
+	// bytes as {"message": "0x..."}. A separate fact, so records stored before
+	// it existed replay without conflicting with their message type evidence.
+	MessagePayload *LifecycleEvidence `json:"message_payload,omitempty"`
 }
 
 type LifecycleFact string
 
 const (
-	FactSettlement   LifecycleFact = "settlement"
-	FactDistribution LifecycleFact = "distribution"
-	FactClaimable    LifecycleFact = "claimable"
-	FactClaim        LifecycleFact = "claim"
-	FactExecution    LifecycleFact = "execution"
-	FactMessageType  LifecycleFact = "message_type"
+	FactSettlement     LifecycleFact = "settlement"
+	FactDistribution   LifecycleFact = "distribution"
+	FactClaimable      LifecycleFact = "claimable"
+	FactClaim          LifecycleFact = "claim"
+	FactExecution      LifecycleFact = "execution"
+	FactMessageType    LifecycleFact = "message_type"
+	FactMessagePayload LifecycleFact = "message_payload"
 )
 
 type LifecycleObservation struct {
@@ -127,7 +133,7 @@ func applyObservation(l *OperationLifecycle, o LifecycleObservation) error {
 	if err := validateEvidence(o.Evidence); err != nil {
 		return err
 	}
-	if o.Fact != FactMessageType {
+	if o.Fact != FactMessageType && o.Fact != FactMessagePayload {
 		destination := "neo_x"
 		if o.Identity.Direction == types.DirectionWithdrawal {
 			destination = "neo_n3"
@@ -141,7 +147,7 @@ func applyObservation(l *OperationLifecycle, o LifecycleObservation) error {
 			source = "neo_x"
 		}
 		if o.Evidence.Chain != source {
-			return errors.New("message type evidence is on the wrong source chain")
+			return fmt.Errorf("%s evidence is on the wrong source chain", o.Fact)
 		}
 	}
 	var dst **LifecycleEvidence
@@ -181,6 +187,14 @@ func applyObservation(l *OperationLifecycle, o LifecycleObservation) error {
 		t := o.MessageType
 		l.MessageType, l.MessageTypeEvidence = &t, &o.Evidence
 		return nil
+	case FactMessagePayload:
+		if o.Identity.BridgeType != types.BridgeTypeMessage {
+			return errors.New("message payload applies only to messages")
+		}
+		if _, err := MessagePayloadBytes(&o.Evidence); err != nil {
+			return err
+		}
+		dst = &l.MessagePayload
 	default:
 		return fmt.Errorf("invalid lifecycle fact %q", o.Fact)
 	}
@@ -289,4 +303,20 @@ func writeLifecycleObservations(txn *badger.Txn, observations []LifecycleObserva
 		}
 	}
 	return nil
+}
+
+// MessagePayloadBytes returns the raw message bytes of message payload
+// evidence; an observed empty message is a non-nil empty slice.
+func MessagePayloadBytes(e *LifecycleEvidence) ([]byte, error) {
+	var p struct {
+		Message *string `json:"message"`
+	}
+	if err := json.Unmarshal(e.Payload, &p); err != nil || p.Message == nil || !strings.HasPrefix(*p.Message, "0x") {
+		return nil, errors.New("message payload evidence requires a 0x-prefixed message")
+	}
+	b, err := hex.DecodeString((*p.Message)[2:])
+	if err != nil {
+		return nil, fmt.Errorf("message payload: %w", err)
+	}
+	return append([]byte{}, b...), nil
 }
