@@ -317,7 +317,10 @@ definitions:
         description: 'Executable messages: whether the execution result is sent back.'
         type: boolean
       timestamp:
-        description: seconds, as set by the sender's chain
+        description: |-
+          Unix seconds when the message was sent. N3-origin metadata carries
+          milliseconds (Runtime.getTime); they are truncated to seconds here and
+          remain exact in metadata_hex.
         type: integer
     type: object
   internal_api.Operation:

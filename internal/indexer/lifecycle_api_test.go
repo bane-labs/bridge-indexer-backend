@@ -138,6 +138,10 @@ func TestLifecycleAPIOverRecordedMainnetEvidence(t *testing.T) {
 		if msg["type"] != "execute" || msg["metadata_source"] != "destination_store" || !strings.HasPrefix(msg["metadata_hex"].(string), "0x4004") || md["timestamp"] == nil {
 			t.Fatalf("message: %v", msg)
 		}
+		// N3 Store metadata of a Neo X-origin message keeps Neo X seconds.
+		if ts := metadataTime(t, msg); ts != "2026-11-08T10:05:02Z" {
+			t.Fatalf("metadata timestamp %s", ts)
+		}
 		if _, ok := md["sender"]; ok {
 			t.Fatalf("sender published from relayer-encoded Store metadata: %v", md)
 		}

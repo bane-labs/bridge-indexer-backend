@@ -67,8 +67,11 @@ type MessageInfo struct {
 
 // MessageMetadata is the decoded AMB message metadata.
 type MessageMetadata struct {
-	Timestamp *uint64 `json:"timestamp,omitempty"` // seconds, as set by the sender's chain
-	Sender    string  `json:"sender,omitempty"`    // Neo X address or N3 script hash (LE); only from source MessageSend metadata
+	// Unix seconds when the message was sent. N3-origin metadata carries
+	// milliseconds (Runtime.getTime); they are truncated to seconds here and
+	// remain exact in metadata_hex.
+	Timestamp *uint64 `json:"timestamp,omitempty"`
+	Sender    string  `json:"sender,omitempty"` // Neo X address or N3 script hash (LE); only from source MessageSend metadata
 	// Executable messages: whether the execution result is sent back.
 	StoreResult *bool `json:"store_result,omitempty"`
 	// Result messages: the nonce of the message the result belongs to.
@@ -216,7 +219,7 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	}
 
 	if op.BridgeType == types.BridgeTypeMessage {
-		out.Message = messageInfo(l)
+		out.Message = messageInfo(l, op.Direction)
 		if l.MessagePayload != nil {
 			b, err := datastore.MessagePayloadBytes(l.MessagePayload)
 			if err != nil {
@@ -325,7 +328,7 @@ func derefString(s *string) string {
 // metadata is relayer-encoded, but the destination contract acts on its type
 // (only executable messages can execute), so the type is authoritative; its
 // sender byte order is not, and is dropped below.
-func messageInfo(l *datastore.OperationLifecycle) *MessageInfo {
+func messageInfo(l *datastore.OperationLifecycle, dir types.Direction) *MessageInfo {
 	info := &MessageInfo{}
 	var raw, chain string
 	if l.MessageTypeEvidence != nil {
@@ -362,6 +365,12 @@ func messageInfo(l *datastore.OperationLifecycle) *MessageInfo {
 		// Destination Store metadata was re-encoded off-chain by the relayer;
 		// the sender's byte order there is unverified.
 		md.Sender = ""
+	}
+	// The unit follows the origin chain, whichever chain encoded the bytes:
+	// N3 sets milliseconds, Neo X seconds, and the relayer copies the value.
+	if md != nil && md.Timestamp != nil && dir == types.DirectionDeposit {
+		s := *md.Timestamp / 1000
+		md.Timestamp = &s
 	}
 	info.Metadata = md
 	if info.Type == nil && typ != "" {
