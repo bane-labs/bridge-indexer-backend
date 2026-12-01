@@ -82,7 +82,8 @@ type MessageInfo struct {
 	// evidence, whatever metadata.store_result says.
 	ExecutionResult *ExecutionResult `json:"execution_result,omitempty"`
 	// Executable messages: the result messages sent back, and whether the
-	// lookup is complete.
+	// lookup is complete. Also given when the type is not indexed but
+	// execution evidence or an indexed result message shows it executable.
 	ResultMessages *ResultMessages `json:"result_messages,omitempty"`
 	// Result messages: the executable message this one answers. Absent
 	// when its metadata is unknown.

@@ -1057,7 +1057,8 @@ definitions:
         - $ref: '#/definitions/internal_api.ResultMessages'
         description: |-
           Executable messages: the result messages sent back, and whether the
-          lookup is complete.
+          lookup is complete. Also given when the type is not indexed but
+          execution evidence or an indexed result message shows it executable.
       type:
         description: '"execute", "store" or "return". Absent: unknown.'
         enum:

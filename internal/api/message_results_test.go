@@ -263,3 +263,20 @@ func TestOperationLookupByIdentity(t *testing.T) {
 		t.Fatalf("nonce only: %v", ops)
 	}
 }
+
+// A message whose type is not indexed, with no execution evidence, still
+// shows the result messages that name it: only an executed message's stored
+// result can be sent back. Without any, nothing is claimed.
+func TestResultMessagesOfUntypedMessage(t *testing.T) {
+	f := newFixture(t)
+	f.op(types.BridgeTypeMessage, types.DirectionDeposit, 3, "", "", types.StatusPending) // no MessageSend indexed
+	f.op(types.BridgeTypeMessage, types.DirectionDeposit, 4, "", "", types.StatusPending)
+	f.sent(types.DirectionWithdrawal, 9, "return", 3)
+	m := f.messageOf(3, types.DirectionDeposit)
+	if m["type"] != nil || m["result_messages"].(map[string]any)["lookup"] != "incomplete" || !slices.Equal(items(t, m), []string{"withdrawal:9:true:<nil>"}) {
+		t.Fatalf("untyped with results: %v", m)
+	}
+	if m := f.messageOf(4, types.DirectionDeposit); m["result_messages"] != nil {
+		t.Fatalf("untyped without results: %v", m)
+	}
+}

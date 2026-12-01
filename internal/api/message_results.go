@@ -116,7 +116,7 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 		typ = "execute" // only executable messages execute
 	}
 	switch typ {
-	case "execute":
+	case "execute", "":
 		// Coverage before the index: index entries commit with their
 		// checkpoint, so the listing is at least as new.
 		back, err := p.coverageOf(otherChain(cov.Chain))
@@ -131,6 +131,11 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 		if err != nil {
 			return err
 		}
+		if typ == "" && len(refs) == 0 {
+			return nil // type unknown and nothing answers it
+		}
+		// A message that result messages answer was executable: only an
+		// executed message's stored result can be sent back.
 		rm := &ResultMessages{Lookup: "complete", SearchedChain: cov.Chain, Items: []ResultMessage{}}
 		switch {
 		case !st.Complete:

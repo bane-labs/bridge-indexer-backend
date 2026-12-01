@@ -1666,7 +1666,7 @@ const docTemplate = `{
                     ]
                 },
                 "result_messages": {
-                    "description": "Executable messages: the result messages sent back, and whether the\nlookup is complete.",
+                    "description": "Executable messages: the result messages sent back, and whether the\nlookup is complete. Also given when the type is not indexed but\nexecution evidence or an indexed result message shows it executable.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/internal_api.ResultMessages"
