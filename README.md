@@ -209,6 +209,8 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 - `GET /operations` - Filter by bridge type, direction (deposit/withdrawal), status (pending/completed/stuck)
 - `GET /operations/{nonce}` - Full lifecycle view of a specific nonce
 
+`executionAvailability` (`executed`, `open`, `expired`, `unknown`, `not_applicable`) and `executionDeadline` say whether an unexecuted executable message can still execute, from the deadline its destination contract recorded for it. A bounded in-server reader stores each arrived executable message's deadline once (up to 20 contract reads a minute); requests never call a chain. See the [lifecycle specification](docs/operation-lifecycle.md#execution-deadline-and-availability).
+
 ## Architecture
 
 ### Project Structure

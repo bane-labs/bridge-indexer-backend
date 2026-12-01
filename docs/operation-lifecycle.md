@@ -199,8 +199,10 @@ Native operations use the same execution fields as token operations. A new, unre
 | `settledAt`, `settlement_tx_hash` | Block time and transaction of the original arrival. Present with `settlementStatus`; null when `not_settled`. Never replaced by a later claim or execution. |
 | `executionStatus` | `executed` with distribution, claim or message execution evidence (a failed target result is still executed). `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
 | `execution_tx_hash` | The distribution, claim or execution transaction. Present with `executionStatus`; null unless executed. It can equal `settlement_tx_hash` for immediate distribution. |
+| `executionAvailability` | Whether the operation can still execute: `executed`, `open`, `expired`, `unknown` or `not_applicable`. Always present. See [Execution deadline and availability](#execution-deadline-and-availability). |
+| `executionDeadline` | The execution deadline the destination contract recorded for this executable message (RFC 3339, UTC; N3 keeps milliseconds). Null when execution does not apply (assets, store and result messages). Absent: unknown, also listed in `lifecycle.unknown`. |
 | `message` | Message operations: `type` (`execute`, `store`, `return`; absent when unknown), `metadata_hex`, decoded `metadata` (`timestamp` in Unix seconds, `sender`, `store_result` or `related_message_nonce`) and `metadata_source` (`source` MessageSend or `destination_store`). Metadata uses the emitting chain's encoding: ABI on Neo X, StdLib serialization on N3. The metadata timestamp's unit follows the message's origin chain, whichever chain encoded it: N3 sets `Runtime.getTime()` milliseconds and Neo X sets `block.timestamp` seconds, and the relayer copies the value into the destination Store metadata. The API converts N3-origin (deposit) timestamps to seconds by truncation; the exact milliseconds remain in `metadata_hex`. `metadata.sender` is published only from source MessageSend metadata, written by the origin chain's contract: the Neo X address, or the N3 script hash in its usual (little-endian) hex. Destination Store metadata is re-encoded off-chain by the relayer, so its sender byte order is unverified and the sender is omitted (the bytes remain in `metadata_hex`). `raw_hex` is the message argument of the source MessageSend (not its metadata and not an execution result), hex with `0x` prefix; `"0x"` is an observed empty message, and absent means unknown (also listed in `lifecycle.unknown` as `message.raw_hex`). `raw_evidence` is that MessageSend event (chain, contract, block, transaction, position; no payload), present with `raw_hex`. |
-| `lifecycle` | The evidence behind the fields: `settlement`, `distribution`, `claimable`, `claim` and `execution`, each with kind, chain, contract, implementation, block height and hash, transaction, block time, position and payload (claimable recipient/amount, execution result), or null. Also `coverage` of the destination chain (`proven`, `proven_through`, and a `reason` when unproven; `index_trusted` is retained for compatibility and no longer set, because index-located ranges never count as coverage), and `unknown`, the projection fields that are absent for lack of evidence or coverage. |
+| `lifecycle` | The evidence behind the fields: `settlement`, `distribution`, `claimable`, `claim` and `execution`, each with kind, chain, contract, implementation, block height and hash, transaction, block time, position and payload (claimable recipient/amount, execution result), or null. Also `execution_deadline`, the provenance of `executionDeadline` (`chain`, `contract`, `method`, raw `value` with its `unit`, `executed_at_read`, `read_at`, and the `settlement_tx_hash` that stored it), or null; `coverage` of the destination chain (`proven`, `proven_through`, its block time `proven_through_time` when the checkpoint recorded one, and a `reason` when unproven; `index_trusted` is retained for compatibility and no longer set, because index-located ranges never count as coverage), and `unknown`, the projection fields that are absent for lack of evidence or coverage. |
 
 Rules:
 
@@ -208,8 +210,41 @@ Rules:
 - Each operation is read by its direction and exact token pair. A legacy token record without both token contracts has no lifecycle identity: its coverage is reported unproven, so its fields stay unknown even after handoff.
 - Negative conclusions (`not_settled`, `not_executed`) require proven destination coverage: a complete recovery from the bridge deployment, recorded with `recover handoff` (live checkpoint equal to the target), with the live checkpoint at or beyond it. Coverage then extends to the live checkpoint. Once a chain is handed off, a live indexer starting without a checkpoint refuses a start block beyond the handoff height + 1, so live indexing cannot skip blocks after it. For a claimable, `not_executed` additionally requires no unresolved claim of that operation and, for Neo X token claims (silent `claimToken`), no claim gap since the claimable. Until then, before, during and after an incomplete recovery, those fields are absent and listed in `lifecycle.unknown`. Production recovery has not run, so today every negative is unknown.
 - Message type comes from the source MessageSend evidence, or else from the destination Store metadata. That metadata is encoded by the relayer, but the destination contract acts on its type (it stores the message as executable or not), so the type is authoritative there; only its sender byte order is unverified. When neither is available the type is unknown, and so is execution unless `Execution` evidence exists (only executable messages execute).
-- Requests read one lifecycle key per returned operation and the destination coverage once per chain; the Neo X claim gaps and the unresolved N3 claims (both normally empty after recovery) are each read at most once per request, and only for a token claimable that could be `not_executed`. No RPC is made.
+- Requests read one lifecycle key per returned operation (plus one deadline key per message) and the destination coverage once per chain; the Neo X claim gaps and the unresolved N3 claims (both normally empty after recovery) are each read at most once per request, and only for a token claimable that could be `not_executed`. No RPC is made.
 - Raw message bytes are only read from the source MessageSend event; the destination Store event does not carry them, and they are never inferred. They are stored as a separate `message_payload` lifecycle fact (`{"message":"0x…"}`), so the existing `message_type` evidence and its payload are unchanged and a record written before this fact existed accepts it on replay without conflict. Live indexing and recovery write it through the same decoders and transactions as the other facts; the same event replayed is idempotent, different bytes conflict. An N3 `MessageSend` whose message item is `Null` (not bytes) records no payload: unknown, not empty. Messages indexed before this change keep an unknown payload until a replay of their source chain that runs with this version reaches them. Recovery resumes from a manifest's committed height and never revisits committed ranges, so deploy this before beginning the production recovery manifests (#42); ranges committed earlier stay unknown.
+
+### Execution deadline and availability
+
+When the destination contract stores an executable message, it records that message's own deadline in its `ExecutableState`. The values below are from the deployed contracts (N3 MessageBridge 1.0.0 and the Neo X MessageBridge):
+
+| Destination | Recorded deadline | Execution check | Getter |
+| --- | --- | --- | --- |
+| N3 (Neo X to N3, withdrawal) | `Runtime.getTime() + executionWindowMilliseconds`, in ms | aborts if `Runtime.getTime() > expirationTime` | `getExecutableState(nonce)` returns `[executed, expirationTime]`, or faults with "Executable state not found" |
+| Neo X (N3 to Neo X, deposit) | `block.timestamp + executionWindowSeconds()`, in s | reverts `ExecutionWindowExpired` if `block.timestamp > expirationTimestamp` | `getEvmExecutableState(nonce)` returns `(executed, expirationTimestamp)`, with zeros when there is none |
+
+Execution is therefore accepted in a block whose time is at or before the deadline. Store-only and result messages get no executable state.
+
+The `Store` events do not carry the deadline, and it never changes once stored. The server reads it from contract state once per message and stores it in `exec_deadline:v1:{direction}:{nonce}` with its provenance. It never derives the deadline from the configured window or the metadata timestamp.
+
+The reader runs in the server, always on:
+- Every minute it reads at most 20 messages that have arrived (settlement evidence), are executable or of unknown type, and have no stored deadline.
+- It selects them from the existing lifecycle records, so records indexed before it existed are covered without a replay.
+- A failed read, or one that finds no state, is retried after an hour, and it does not hold back the others.
+- A deadline earlier than the message's own arrival is rejected, and so is any change to a stored deadline.
+
+`executionAvailability`, in order:
+1. `not_applicable`: assets, store and result messages.
+2. `executed`: `executionStatus` is `executed`, also after the deadline.
+3. `unknown`, when any of these holds:
+   - `executionStatus` is unknown;
+   - the message has not arrived (its deadline starts at arrival);
+   - the deadline is not stored yet;
+   - the contract read reported an execution that is not indexed.
+4. `expired`: not executed, and destination coverage is proven through a block whose time is after the deadline (`coverage.proven_through_time`). No execution happened while it could. Checkpoints record their block time from this version on; until a chain's indexer saves one, nothing expires.
+5. `open`: not executed, and the request time is at or before the deadline.
+6. `unknown` otherwise: the clock is past the deadline, but coverage does not reach it yet.
+
+`executionStatus` stays the historical fact: `not_executed` is never rewritten. `expired` is never concluded from the clock alone or from missing evidence.
 
 Not yet provided:
 

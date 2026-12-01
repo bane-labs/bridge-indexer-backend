@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -40,6 +41,7 @@ type Handler struct {
 	symbols *tokensymbol.Resolver
 	// operational serves GET /health; nil until set (startup snapshot).
 	operational *monitor.OperationalHealthMonitor
+	now         func() time.Time // request clock; tests replace it
 }
 
 // SetOperationalHealth sets the scheduled evaluator GET /health serves.
@@ -52,12 +54,12 @@ func NewHandler(
 	sync *monitor.SyncComputer,
 	symbols *tokensymbol.Resolver,
 ) *Handler {
-	return &Handler{store: store, opStore: opStore, health: health, sync: sync, symbols: symbols}
+	return &Handler{store: store, opStore: opStore, health: health, sync: sync, symbols: symbols, now: time.Now}
 }
 
 // projector reads lifecycle evidence for one request's operations.
 func (h *Handler) projector() *projector {
-	return &projector{store: h.store, opStore: h.opStore, coverage: map[string]*datastore.DestinationCoverage{}}
+	return &projector{store: h.store, opStore: h.opStore, coverage: map[string]*datastore.DestinationCoverage{}, now: h.now().UTC()}
 }
 
 func RegisterRoutes(e *echo.Echo, h *Handler) {
@@ -170,6 +172,11 @@ func (h *Handler) GetIndexerState(c echo.Context) error {
 // @Description  A projection field is present only when verified evidence or proven coverage establishes it;
 // @Description  absent means unknown (listed in lifecycle.unknown). executionStatus is null when execution
 // @Description  does not apply (store and result messages).
+// @Description  executionAvailability says whether an unexecuted executable message can still execute:
+// @Description  "open" until the executionDeadline its destination contract recorded, "expired" once indexed
+// @Description  destination blocks after the deadline show no execution, otherwise "unknown"; "executed" when
+// @Description  executionStatus is executed (also after the deadline); "not_applicable" for assets, store and
+// @Description  result messages.
 // @Tags         operations
 // @Produce      json
 // @Param        bridge_type  query  string  false  "Filter by bridge type"   Enums(native, token, message)
