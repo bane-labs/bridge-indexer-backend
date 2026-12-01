@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -57,6 +58,7 @@ type fakeChain struct {
 	calls     int
 	// onFindStorage runs once, during the first storage read.
 	onFindStorage func()
+	execResults   map[uint64]*result.Invoke // real getExecutableState results by nonce
 }
 
 func (c *fakeChain) hash(h uint64) string {
@@ -85,6 +87,9 @@ func (c *fakeChain) Invoke(_ context.Context, contract util.Uint160, method stri
 	case "tokenDepositNonce", "tokenWithdrawalNonce":
 		return halt(stackitem.Make(c.nonces[method+"/"+params[0].Value.(util.Uint160).StringLE()]))
 	case "getExecutableState":
+		if r, ok := c.execResults[params[0].Value.(*big.Int).Uint64()]; ok {
+			return r, nil
+		}
 		done := c.executed[params[0].Value.(*big.Int).Uint64()]
 		if done == nil {
 			return &result.Invoke{State: vmstate.Fault.String(), FaultException: "Executable state not found"}, nil
@@ -573,5 +578,45 @@ func TestClaimablePrefix(t *testing.T) {
 	}
 	if p, _ := claimablePrefix(datastore.OperationIdentity{BridgeType: types.BridgeTypeNative}); fmt.Sprintf("%x", p) != "0b" {
 		t.Fatalf("native: %x", p)
+	}
+}
+
+// Real MessageBridge 1.0.0 results (captured from a mainnet node): an
+// executed message is an Array whose executed field is Integer 1, and a
+// message without executable state faults with "Executable state not found".
+func TestN3VerifyMainnetExecutableState(t *testing.T) {
+	raw, err := os.ReadFile("../monitor/testdata/n3_mainnet_pause_getters.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capture struct {
+		Nodes map[string]struct {
+			Invocations map[string]result.Invoke `json:"invocations"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &capture); err != nil {
+		t.Fatal(err)
+	}
+	inv := capture.Nodes["neogo"].Invocations
+	notExecutable, executed := inv["message.getExecutableState(1)"], inv["message.getExecutableState(2)"]
+	if notExecutable.State != vmstate.Fault.String() || len(executed.Stack) != 1 || executed.Stack[0].Type() != stackitem.ArrayT {
+		t.Fatalf("fixture: %+v %+v", notExecutable, executed)
+	}
+	f := newVerifyFixture(t, map[uint64]fakeBlock{vStart + 50: messageRelay(1, vStart+50), vStart + 60: messageRelay(2, vStart+60)}, nil)
+	f.chain.execResults = map[uint64]*result.Invoke{1: &notExecutable, 2: &executed}
+	st := f.run()
+	if st.Phase != "blocked" || st.PendingExecutions != 0 || len(st.Gaps) != 1 || st.Gaps[0].Kind != datastore.GapExecution || st.Gaps[0].Identity.Nonce != 2 {
+		t.Fatalf("state: %+v", st)
+	}
+
+	// Any other executed value is not a boolean: the round fails, nothing concludes.
+	bad := executed
+	fields := slices.Clone(executed.Stack[0].Value().([]stackitem.Item))
+	fields[0] = stackitem.Make(2)
+	bad.Stack = []stackitem.Item{stackitem.NewArray(fields)}
+	g := newVerifyFixture(t, map[uint64]fakeBlock{vStart + 60: messageRelay(1, vStart+60)}, nil)
+	g.chain.execResults = map[uint64]*result.Invoke{1: &bad}
+	if _, err := g.v.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "not a boolean") || g.manifest().Reconciliation != nil {
+		t.Fatalf("malformed executed: %v", err)
 	}
 }

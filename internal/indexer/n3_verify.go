@@ -650,13 +650,15 @@ func (v *N3Verifier) checkSparse(ctx context.Context, st *datastore.Verification
 				return fmt.Errorf("getExecutableState(%d): state %s %s", c.id.Nonce, res.State, res.FaultException)
 			}
 			item := res.Stack[0]
-			fields, ok := item.Value().([]stackitem.Item)
-			if !ok || len(fields) < 1 {
-				return fmt.Errorf("getExecutableState(%d): not a struct", c.id.Nonce)
+			// ExecutableState(executed, expirationTime), an Array whose
+			// executed field the deployed contract holds as Integer 0 or 1.
+			fields, ok := n3.Fields(item, 2)
+			if !ok {
+				return fmt.Errorf("getExecutableState(%d): not an executable state", c.id.Nonce)
 			}
-			done, err := fields[0].TryBool()
-			if err != nil {
-				return fmt.Errorf("getExecutableState(%d): %w", c.id.Nonce, err)
+			done, ok := n3.Bool(fields[0])
+			if !ok {
+				return fmt.Errorf("getExecutableState(%d): executed is not a boolean", c.id.Nonce)
 			}
 			executed[c.id.Nonce] = done
 		}
