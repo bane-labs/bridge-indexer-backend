@@ -145,11 +145,31 @@ definitions:
     properties:
       dstChain:
         type: string
+      pauseUnavailable:
+        description: Flags that could not be read, as chain:flag.
+        items:
+          type: string
+        type: array
       paused:
-        description: Null when no pause event has been observed since the backend
-          started.
+        description: |-
+          true when a flag blocking requests on the source chain or arrival on
+          the destination chain is set; false when every such flag was read
+          unset; null when a flag could not be read and none is set (treated as
+          open). Token-pair flags are reported in pausedInstances.
         type: boolean
         x-nullable: true
+      pausedBy:
+        description: Set flags as chain:flag, e.g. neo_x:withdrawals.
+        items:
+          type: string
+        type: array
+      pausedInstances:
+        description: |-
+          Token instances of an otherwise unpaused direction paused by a
+          token-pair flag.
+        items:
+          type: string
+        type: array
       srcChain:
         type: string
     type: object
@@ -237,9 +257,10 @@ definitions:
       code:
         description: |-
           rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,
-          root_mismatch, destination_ahead, sync_state_missing, relay_delayed,
-          relay_assessment_unavailable, operations_stuck, stuck_unverified,
-          evaluation_failed.
+          pause_unavailable, coverage_unavailable, root_mismatch,
+          destination_ahead, destination_ahead_unverified, sync_state_missing,
+          relay_delayed, relay_assessment_unavailable, operations_stuck,
+          stuck_unverified, evaluation_failed.
         type: string
       direction:
         $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'

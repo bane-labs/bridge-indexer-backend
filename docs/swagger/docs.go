@@ -448,10 +448,31 @@ const docTemplate = `{
                 "dstChain": {
                     "type": "string"
                 },
+                "pauseUnavailable": {
+                    "description": "Flags that could not be read, as chain:flag.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "paused": {
-                    "description": "Null when no pause event has been observed since the backend started.",
+                    "description": "true when a flag blocking requests on the source chain or arrival on\nthe destination chain is set; false when every such flag was read\nunset; null when a flag could not be read and none is set (treated as\nopen). Token-pair flags are reported in pausedInstances.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "pausedBy": {
+                    "description": "Set flags as chain:flag, e.g. neo_x:withdrawals.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pausedInstances": {
+                    "description": "Token instances of an otherwise unpaused direction paused by a\ntoken-pair flag.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "srcChain": {
                     "type": "string"
@@ -569,7 +590,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "code": {
-                    "description": "rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,\nroot_mismatch, destination_ahead, sync_state_missing, relay_delayed,\nrelay_assessment_unavailable, operations_stuck, stuck_unverified,\nevaluation_failed.",
+                    "description": "rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,\npause_unavailable, coverage_unavailable, root_mismatch,\ndestination_ahead, destination_ahead_unverified, sync_state_missing,\nrelay_delayed, relay_assessment_unavailable, operations_stuck,\nstuck_unverified, evaluation_failed.",
                     "type": "string"
                 },
                 "direction": {
