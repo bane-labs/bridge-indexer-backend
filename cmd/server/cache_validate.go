@@ -104,11 +104,13 @@ func (s *cacheValidationStorer) UpdateMessageDepositMirror(
 	_ string,
 	_ time.Time,
 ) error {
-	// Mirror source-side visibility for neo_n3->neo_x message direction from
-	// NeoX alt execution/root updates.
-	s.collector.add("message|deposit|source|neo_n3", nonce)
+	// A Neo X root update is destination evidence, not an N3 MessageSend: a
+	// group of its own keeps N3 source gaps visible in the report.
+	s.collector.add(messageDepositMirrorGroup, nonce)
 	return nil
 }
+
+const messageDepositMirrorGroup = "message|deposit|root_update|neo_x"
 
 func tokenLabel(srcToken, dstToken *string) string {
 	return fmt.Sprintf("|src=%s|dst=%s", normToken(ptrVal(srcToken)), normToken(ptrVal(dstToken)))
