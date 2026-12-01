@@ -302,3 +302,29 @@ func TestSyncComputer_RootByteComparison(t *testing.T) {
 		t.Fatalf("different roots: %+v", got)
 	}
 }
+
+// A message deposit source state mirrored from Neo X has no observed N3
+// request: its block and time are unavailable, not block 0 at the Neo X
+// time. The destination keeps its own observation.
+func TestSyncComputer_SyntheticSource(t *testing.T) {
+	root := "aa"
+	relayTime := time.Date(2026, 3, 1, 10, 4, 0, 0, time.UTC)
+	dest := types.ChainState{Nonce: 15, Root: &root, BlockNumber: 5000, TxHash: "0xrelay", ObservedAt: relayTime}
+	for name, src := range map[string]types.ChainState{
+		"legacy mirror": {Nonce: 15, Root: &root, ObservedAt: relayTime},
+		"marked":        {Synthetic: true, Nonce: 15, Root: &root},
+	} {
+		state := types.DirectionalBridgeState{BridgeType: types.BridgeTypeMessage, SrcChain: "neo_n3", DstChain: "neo_x", SourceState: &src, DestState: &dest}
+		got := (&SyncComputer{}).computeOne(state)
+		if !got.SrcSynthetic || got.SrcBlockNumber != nil || got.SrcObservedAt != nil || got.Status != types.DirectionalSyncStatusSynced ||
+			*got.DstBlockNumber != 5000 || !got.DstObservedAt.Equal(relayTime) {
+			t.Fatalf("%s: %+v", name, got)
+		}
+	}
+	// An observed request at block 0 (a valid height, with its transaction) is shown.
+	src := types.ChainState{Nonce: 15, Root: &root, TxHash: "0xsend", ObservedAt: relayTime.Add(-time.Minute)}
+	got := (&SyncComputer{}).computeOne(types.DirectionalBridgeState{BridgeType: types.BridgeTypeMessage, SrcChain: "neo_n3", DstChain: "neo_x", SourceState: &src, DestState: &dest})
+	if got.SrcSynthetic || got.SrcBlockNumber == nil || *got.SrcBlockNumber != 0 || got.SrcObservedAt == nil {
+		t.Fatalf("observed block 0: %+v", got)
+	}
+}

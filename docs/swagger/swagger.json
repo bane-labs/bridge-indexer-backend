@@ -559,6 +559,10 @@
                 "src_root": {
                     "type": "string"
                 },
+                "src_synthetic": {
+                    "description": "The source state is bookkeeping without an observed source request\n(e.g. mirrored from the destination): src_block_number and\nsrc_observed_at are absent, not zero.",
+                    "type": "boolean"
+                },
                 "src_token": {
                     "type": "string"
                 },

@@ -54,9 +54,15 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 	if src := state.SourceState; src != nil {
 		out.SrcNonce = &src.Nonce
 		out.SrcRoot = src.Root
-		out.SrcBlockNumber = &src.BlockNumber
-		if !src.ObservedAt.IsZero() {
-			out.SrcObservedAt = &src.ObservedAt
+		// Older message deposit source states mirrored from Neo X predate the
+		// persisted synthetic marker: block 0, no transaction, Neo X time.
+		out.SrcSynthetic = src.Synthetic || (state.BridgeType == types.BridgeTypeMessage &&
+			state.SrcChain == "neo_n3" && src.TxHash == "" && src.BlockNumber == 0)
+		if !out.SrcSynthetic {
+			out.SrcBlockNumber = &src.BlockNumber
+			if !src.ObservedAt.IsZero() {
+				out.SrcObservedAt = &src.ObservedAt
+			}
 		}
 	}
 	if dst := state.DestState; dst != nil {
