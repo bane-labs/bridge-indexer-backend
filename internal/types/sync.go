@@ -47,4 +47,6 @@ type DirectionalInstanceSync struct {
 	SrcObservedAt  *time.Time            `json:"src_observed_at,omitempty" format:"date-time"`
 	DstObservedAt  *time.Time            `json:"dst_observed_at,omitempty" format:"date-time"`
 	Reason         DirectionalSyncReason `json:"reason"`
+	// How to render this instance's raw operation amounts. Absent: unknown.
+	AmountFormat *AmountFormat `json:"amount_format,omitempty"`
 }

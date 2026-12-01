@@ -73,6 +73,10 @@ func TestLifecycleAPIOverRecordedMainnetEvidence(t *testing.T) {
 		if op["status"] != "completed" || !sameHash(op["source_tx_hash"].(string), ndmemeSourceTx) || op["token_contract"] != "57d1761945697a2257be76b756dcc9c19b512ff1" {
 			t.Fatalf("legacy fields: %v", op)
 		}
+		// Token identity as decoded from the recorded N3 event selects NDMEME's event units.
+		if af, _ := op["amount_format"].(map[string]any); af["amount_decimals"] != float64(8) || af["display_precision"] != nil {
+			t.Fatalf("amount_format: %v", op["amount_format"])
+		}
 		lc := op["lifecycle"].(map[string]any)
 		if lc["distribution"].(map[string]any)["position"] != "2" || lc["settlement"].(map[string]any)["block_height"] != float64(ndmemeDestBlk) {
 			t.Fatalf("evidence: %v", lc)

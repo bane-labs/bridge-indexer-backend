@@ -257,3 +257,86 @@ func TestGetSyncInstances(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 }
+
+// The amount_format contract shared with the frontend (issue #32).
+func TestAmountFormatContract(t *testing.T) {
+	e, h, opStore := setup(t)
+	s := func(v string) *string { return &v }
+	ops := []*types.BridgeOperation{
+		{BridgeType: types.BridgeTypeNative, Direction: types.DirectionWithdrawal, Nonce: 7, SourceChain: "neo_x", DestinationChain: "neo_n3",
+			SourceTxHash: "0xa", Amount: s("12340000000"), Timestamp: time.Unix(1, 0), Status: types.StatusPending},
+		{BridgeType: types.BridgeTypeToken, Direction: types.DirectionDeposit, Nonce: 7, SourceChain: "neo_n3", DestinationChain: "neo_x",
+			SourceTxHash: "0xb", TokenContract: s("ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5"), DestTokenContract: s("c28736dc83f4fd43d6fb832fd93c3ee7bb26828f"),
+			Amount: s("5"), Timestamp: time.Unix(1, 0), Status: types.StatusPending},
+		{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 7, SourceChain: "neo_n3", DestinationChain: "neo_x",
+			SourceTxHash: "0xc", Timestamp: time.Unix(1, 0), Status: types.StatusPending},
+	}
+	for _, op := range ops {
+		if err := opStore.SaveOperation(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[types.BridgeType]string{
+		types.BridgeTypeNative:  `{"amount_decimals":8}`,
+		types.BridgeTypeToken:   `{"amount_decimals":0,"display_precision":0}`,
+		types.BridgeTypeMessage: ``,
+	}
+	check := func(bt types.BridgeType, raw map[string]json.RawMessage) {
+		t.Helper()
+		if got := string(raw["amount_format"]); got != want[bt] {
+			t.Errorf("%s amount_format = %q, want %q", bt, got, want[bt])
+		}
+	}
+
+	for _, path := range []string{"/operations", "/operations/7"} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		var list []map[string]json.RawMessage
+		if path == "/operations" {
+			var body struct{ Operations []map[string]json.RawMessage }
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			list = body.Operations
+		} else if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 3 {
+			t.Fatalf("%s: got %d operations", path, len(list))
+		}
+		for _, op := range list {
+			var bt types.BridgeType
+			_ = json.Unmarshal(op["bridge_type"], &bt)
+			check(bt, op)
+			if bt != types.BridgeTypeMessage && string(op["amount"]) != map[types.BridgeType]string{types.BridgeTypeNative: `"12340000000"`, types.BridgeTypeToken: `"5"`}[bt] {
+				t.Errorf("%s: raw amount changed: %s", path, op["amount"])
+			}
+		}
+	}
+
+	bs := datastore.NewBridgeStateStore(h.store)
+	for _, st := range []*types.DirectionalBridgeState{
+		{InstanceID: "native:neo_x:neo_n3", BridgeType: types.BridgeTypeNative, SrcChain: "neo_x", DstChain: "neo_n3"},
+		{InstanceID: "token:neo_n3:neo_x:neo", BridgeType: types.BridgeTypeToken, SrcChain: "neo_n3", DstChain: "neo_x",
+			SrcToken: s("ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5"), DstToken: s("0xc28736dc83f4fd43d6fb832Fd93c3eE7bB26828f")},
+		{InstanceID: "message:neo_n3:neo_x", BridgeType: types.BridgeTypeMessage, SrcChain: "neo_n3", DstChain: "neo_x"},
+	} {
+		if err := bs.SaveBridgeState(st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sync/instances", nil))
+	var instances []map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &instances); err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 3 {
+		t.Fatalf("got %d instances: %s", len(instances), rec.Body.String())
+	}
+	for _, in := range instances {
+		var bt types.BridgeType
+		_ = json.Unmarshal(in["bridge_type"], &bt)
+		check(bt, in)
+	}
+}

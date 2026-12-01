@@ -6,6 +6,10 @@ This directory contains project documentation.
 
 The [settlement and execution specification](operation-lifecycle.md) defines the agreed operation model, chain-event mapping, API compatibility, frontend presentation, and historical recovery requirements. The [domain glossary](../CONTEXT.md) defines the corresponding terminology.
 
+## Amount format
+
+The [amount format](amount-format.md) describes the `amount_format` API field, the event units of each bridge and the evidence behind them.
+
 ## Structure
 
 Please add documentation files to this directory as needed:

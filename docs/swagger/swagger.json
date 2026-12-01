@@ -281,6 +281,24 @@
                 }
             }
         },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat": {
+            "type": "object",
+            "required": [
+                "amount_decimals"
+            ],
+            "properties": {
+                "amount_decimals": {
+                    "description": "Decimals of the raw amount as emitted by the source event: the shared\n(smaller) decimals of the pair. Decimal value = amount / 10^amount_decimals.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "display_precision": {
+                    "description": "Configured fractional digits to display: exactly this many (padded with\nzeros, trailing zeros kept, no decimal point when 0), rounded half up.\nAbsent: not configured; show the exact value without rounding, trailing\nfractional zeros and a bare decimal point trimmed.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeHealth": {
             "type": "object",
             "properties": {
@@ -361,6 +379,14 @@
         "github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalInstanceSync": {
             "type": "object",
             "properties": {
+                "amount_format": {
+                    "description": "How to render this instance's raw operation amounts. Absent: unknown.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat"
+                        }
+                    ]
+                },
                 "bridge_type": {
                     "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
                 },
@@ -719,6 +745,14 @@
                 "amount": {
                     "description": "string to avoid big.Int JSON issues",
                     "type": "string"
+                },
+                "amount_format": {
+                    "description": "How to render the raw amount. Absent: unknown (messages, unlisted or\nincomplete token pairs).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat"
+                        }
+                    ]
                 },
                 "bridge_type": {
                     "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
