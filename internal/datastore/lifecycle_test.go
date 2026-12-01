@@ -126,7 +126,7 @@ func TestLifecycleMessageTypeAndUnknownHistory(t *testing.T) {
 		t.Fatalf("arrival guessed execution: %+v, %v", got, err)
 	}
 	execution := lifecycleEvidence("neo_n3", "execute", 13)
-	execution.Kind, execution.Payload = "notification", json.RawMessage(`{"success":false,"result":[1,true,null]}`)
+	execution.Kind, execution.Payload = "notification", json.RawMessage(`{"result":{"type":"Array","value":[{"type":"Integer","value":"1"},{"type":"Boolean","value":true},{"type":"Any"}]},"chunks":null}`)
 	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{id, FactExecution, execution, ""}}); err != nil {
 		t.Fatal(err)
 	}

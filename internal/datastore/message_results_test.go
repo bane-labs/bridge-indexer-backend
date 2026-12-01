@@ -186,7 +186,8 @@ func TestReconcileResultIndexResumes(t *testing.T) {
 	if err != nil || st.Complete || st.Phase != "records" || st.Records != 2 || st.Next != "lifecycle:v1:message:withdrawal:4" { // key order: 12, 4, 6
 		t.Fatalf("first batch: %+v %v", st, err)
 	}
-	// A restart resumes from the stored cursor.
+	// The next batch continues from the stored cursor (within one
+	// reconciliation; a server start resets it).
 	os = NewOperationStore(s, nil)
 	st, batches := reconcileAll(t, os, 2, now)
 	if st.Records != 3 || st.Entries != 3 || st.Removed != 0 || !st.CompletedAt.Equal(now) || batches != 3 {
@@ -292,7 +293,7 @@ func TestResultIndexRecoversAfterOlderBuild(t *testing.T) {
 }
 
 // Recovery commits maintain the index in the range's transaction, like live
-// indexing: a recovered result message is linked without the population.
+// indexing: a recovered result message is linked without the reconciliation.
 func TestRecoveryMaintainsResultIndex(t *testing.T) {
 	os := NewOperationStore(newTestStore(t), nil)
 	if err := os.BeginRecovery(recoveryManifest("neo_x", 0, 99)); err != nil {
@@ -307,8 +308,8 @@ func TestRecoveryMaintainsResultIndex(t *testing.T) {
 }
 
 // A record stored before the index existed whose relation a live write
-// changes before the population reaches it: the live write computes the old
-// relation from the stored record, and the population then indexes only the
+// changes before the reconciliation reaches it: the live write computes the
+// old relation from the stored record, and the reconciliation indexes only the
 // current one, never the stale one.
 func TestResultIndexLiveChangeBeforePopulation(t *testing.T) {
 	s := newTestStore(t)
@@ -328,7 +329,7 @@ func TestResultIndexLiveChangeBeforePopulation(t *testing.T) {
 	}
 }
 
-// The population relies on Badger's conflict detection: a batch that read a
+// The reconciliation relies on Badger's conflict detection: a batch that read a
 // record a live write changed before the batch commits fails with
 // ErrConflict (retried by retryLifecycleWrite) instead of committing an
 // index entry computed from the old record.
@@ -357,5 +358,73 @@ func TestResultIndexBatchConflictsWithLiveWrite(t *testing.T) {
 	}
 	if err := batch.Commit(); !errors.Is(err, badger.ErrConflict) {
 		t.Fatalf("batch commit: %v", err)
+	}
+}
+
+// An older build that only adds source evidence naming the same original
+// as the Store metadata changes the entry's metadata_source; the
+// reconciliation updates it.
+func TestResultIndexOlderBuildChangesMetadataSource(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	id := msgID(types.DirectionDeposit, 3)
+	store := lifecycleEvidence("neo_x", "store-3", 30)
+	store.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(8)))
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{id, FactSettlement, store, ""}}); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := os.GetLifecycle(id)
+	src := lifecycleEvidence("neo_n3", "send-3", 3)
+	src.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, n3ResultMetadata(t, 8)))
+	typ := "return"
+	l.MessageType, l.MessageTypeEvidence = &typ, &src
+	if err := s.Set("lifecycle:v1:message:deposit:3", l); err != nil { // older build: no index maintenance
+		t.Fatal(err)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 8)); !slices.Equal(got, []string{"deposit:3:destination_store"}) {
+		t.Fatalf("before: %v", got)
+	}
+	if err := os.ResetResultIndex(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := reconcileAll(t, os, 10, time.Now()); st.Removed != 0 {
+		t.Fatalf("%+v", st)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 8)); !slices.Equal(got, []string{"deposit:3:source"}) {
+		t.Fatalf("after: %v", got)
+	}
+}
+
+// The entries phase reads each entry's result record in its transaction: a
+// live write that changes that record (and re-creates the entry) before the
+// batch commits aborts the batch with ErrConflict, so a delete computed from
+// the old record is never committed.
+func TestResultIndexEntriesPhaseConflictsWithLiveWrite(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	key := resultIndexKey(msgID(types.DirectionDeposit, 2), 6)
+	if err := s.Set(key, resultIndexValue{MetadataSource: "source"}); err != nil { // entry without its record yet
+		t.Fatal(err)
+	}
+	batch := s.db.NewTransaction(true)
+	defer batch.Discard()
+	it := batch.NewIterator(badger.IteratorOptions{Prefix: []byte(messageResultPrefix)})
+	it.Rewind()
+	if !it.Valid() || string(it.Item().Key()) != key {
+		t.Fatal("entry not iterated")
+	}
+	it.Close()
+	if _, err := batch.Get([]byte("lifecycle:v1:message:withdrawal:6")); !errors.Is(err, badger.ErrKeyNotFound) {
+		t.Fatalf("record read: %v", err)
+	}
+	if err := batch.Delete([]byte(key)); err != nil { // the record is missing: delete
+		t.Fatal(err)
+	}
+	sentResult(t, os, msgID(types.DirectionWithdrawal, 6), evmResultMetadata(2)) // live write creates the record
+	if err := batch.Commit(); !errors.Is(err, badger.ErrConflict) {
+		t.Fatalf("batch commit: %v", err)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); !slices.Equal(got, []string{"withdrawal:6:source"}) {
+		t.Fatalf("entry: %v", got)
 	}
 }
