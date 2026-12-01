@@ -335,6 +335,93 @@ Native claims and message executions emit logs, so event-only ranges cover them.
 4. Rollback: stop the server and restore the backup. Recovery writes are additive and keyed, so a partial recovery can also be resumed instead.
 
 
+### Verifying located N3 ranges (#46)
+
+An N3 recovery that located blocks through the event-filter plugin leaves `unverified_ranges`: their positive evidence is verified, but the plugin cannot prove that no block was missed. Rescanning every located block would take days (see *Cost* below). Instead, verification reconciles the stored evidence against the N3 bridge contracts' own state, then resolves only the gaps it finds, from original block data.
+
+**What it checks.** Each round reads, between two equal chain heights from one node, the contract state at one block L (the *anchor*, recorded with its hash and the watched contracts). It waits until live indexing has reached L, then compares the database with that state. Each directional instance is checked separately, and a token by its exact N3 token and pair.
+
+| Check | Contract state | Proves through L |
+| --- | --- | --- |
+| N3 source requests | `nativeDepositNonce`, `tokenDepositNonce(token)`, `neoToEvmNonce` | One stored request for every nonce 1..n, and the payload of every N3 message request. |
+| Neo X to N3 relays | `nativeWithdrawalNonce`, `tokenWithdrawalNonce(token)`, `evmToNeoNonce` | Settlement for every nonce 1..n. Each settled asset withdrawal also has its distribution or claimable (emitted in the same relay transaction), and each message its Store metadata. Nonces above n were not settled by L. |
+| Claims | Bridge storage of open claimables (`findstorage`, prefix `0x0b` native, `0x1b`‖token) | A claimable still in storage is unclaimed. One gone from storage must have claim evidence. Claims are sparse and arrive in any order, so nonce continuity alone says nothing about them. |
+| Executions | MessageBridge `getExecutableState(nonce)` | An executable message not marked executed has no execution. One marked executed must have execution evidence. |
+| Unresolved N3 claims | none | Each claim recorded without a verified claimable pair is refetched from its block once its pair may be stored. Any left blocks the conclusion. |
+
+Claim and execution state is read at a block L' ≥ L, and is compared only once live indexing has reached L'.
+
+**Gaps.** A missing nonce lies between the blocks of its nearest stored neighbours in the same sequence. At the ends of the sequence, the brackets are the contract's deployment block and L. A stored operation whose block lacks facts is a one-block gap. A missing claim lies between its claimable and L'; a missing execution between its settlement and L'.
+
+Gaps are worked smallest bracket first:
+1. The event filter nominates candidate blocks, which are fetched and decoded from `getblock`/`getapplicationlog`. Their evidence is added, but this proves nothing about the blocks it did not list.
+2. Otherwise the bracket is scanned block by block with the live decoders, within `N3_VERIFY_SCAN_BUDGET_BLOCKS`. Batches are committed one by one. A fully scanned interval is removed from `unverified_ranges` in the same transaction.
+
+A gap still missing after its bracket was scanned in full is `not_found`. A gap beyond the budget is `over_budget`.
+
+**Conclusion.** Unverified ranges are cleared only when, in one round:
+- every sequence is complete and consistent (one token pair per N3 token, no stored nonce the contract contradicts);
+- every claim and execution is confirmed;
+- no N3 claim lacks its pair;
+- the replay is contiguous;
+- L is at or after the recovery target, and at or below the live checkpoint.
+
+The ranges then move to `reconciled_ranges`, and `reconciliation` records the anchors, the sequences and the facts proven. A passing nonce check never turns Unknown into a negative conclusion by itself. Until `recover handoff`, nothing negative is published. The handoff of a reconciled manifest is at the anchor L, which live indexing has passed. Live indexing continues from its checkpoint, so `DestinationCoverage` is proven from there on.
+
+**What it does not prove.** It does not prove events outside the families above: pause events, or unwatched contracts. It does not prove anything after L' that live indexing has not covered. It does not prove the legacy status projection. Facts are proven complete; blocks in `reconciled_ranges` were not all fetched.
+
+**Database access and downtime.** Badger allows one process, and the comparison needs the live checkpoint to reach L. So verification runs inside the server as an opt-in worker. It does not run as a separate command against `DB_PATH`.
+- The API keeps serving, and live indexing keeps running.
+- The worker writes only evidence (insert-only and monotonic, as recovery does) and the manifest's ranges. It never writes the live checkpoint or the recovery watermark, and never touches blocks above the live checkpoint.
+- Starting or stopping it is one restart with changed environment.
+- Progress is committed per batch and resumes on the next start.
+- It runs inside the service, so it survives a terminal disconnect.
+- The final `recover handoff` needs exclusive database access, so it is a short stop/handoff/start.
+
+**Settings** (in the server's environment or `.env`; never commit the endpoint):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `N3_VERIFY_ENABLED` | `false` | Run the worker |
+| `N3_VERIFY_RPC_ENDPOINT` | | One N3 node (state reads must be consistent); also used for the event filter, if served |
+| `N3_VERIFY_SCAN_BUDGET_BLOCKS` | `0` | Blocks the run may fully scan in total; `0` allows only one-block refetches and plugin candidates |
+| `N3_VERIFY_BATCH_BLOCKS` | `100` | Blocks per committed scan batch |
+| `N3_VERIFY_CONCURRENCY` | `4` | Parallel block fetches on that endpoint |
+
+**Runbook.** The binary is `bridge-indexer`; with the sources, use `go run ./cmd/server` instead.
+
+1. **Preflight.** This runs while the server serves; it never opens `DB_PATH`, uses a throwaway in-memory store, and writes nothing.
+   ```sh
+   export N3_VERIFY_RPC_ENDPOINT=...   # your private N3 node, set locally
+   bridge-indexer recover verify-preflight --sample-blocks 200
+   ```
+   It prints the network, the anchor height and hash, every contract nonce, whether the event filter passes its positive control, and the measured scan rate with an estimate for 10,000 blocks and for a full scan. Stop here if it fails.
+2. **Bounded trial.** Set `N3_VERIFY_ENABLED=true`, `N3_VERIFY_SCAN_BUDGET_BLOCKS=2000` and the endpoint in the server's environment, then restart the server. The run reconciles, resolves what the plugin and one-block refetches can, scans at most 2,000 blocks, and stops as `blocked` or `complete`.
+3. **Progress.**
+   ```sh
+   curl -s localhost:8080/recovery/verification | jq '{phase: .verification.phase, message: .verification.message, anchor: .verification.anchor.height, rate: .blocks_per_second, scanned: .verification.scanned_blocks, budget: .verification.budget_blocks, gaps: [.verification.gaps[]? | {kind, sequence, missing, from, to, status, scan_next}], unverified: .recovery.unverified_blocks}'
+   ```
+   Logs show the same steps (`N3 verification`). The remaining cost is the sum of `to - from + 1` over the `over_budget` gaps, divided by `blocks_per_second`.
+4. **Start a longer run** (a separate decision after reading the estimate). Raise `N3_VERIFY_SCAN_BUDGET_BLOCKS` to cover the gaps you accept, and restart. The budget counts all blocks scanned so far.
+5. **Stop or resume.** Set `N3_VERIFY_ENABLED=false` and restart, or simply stop the server. Committed batches and gap cursors are kept. Re-enabling resumes at the next unscanned block of each gap.
+6. **Completion.** `phase` is `complete`, `recovery.manifest.unverified_ranges` is empty, `recovery.manifest.reconciliation` is set, and `recovery.handoff_ready` is true. Set `N3_VERIFY_ENABLED=false` and restart.
+7. **Handoff** (publishes N3 negative conclusions). Stop the server, back up the database, then:
+   ```sh
+   bridge-indexer recover status --chain neo_n3   # complete, handoff ready
+   bridge-indexer recover handoff --chain neo_n3
+   ```
+   Then start the server. Downtime is the stop, backup and restart.
+
+**Cost.**
+- **Rounds:** about 4 + 2×tokens contract calls, plus one storage listing per claimable kind and one call per unexecuted executable message, then one database pass over operations and lifecycle records.
+- **Gaps:** a one-block gap costs one block. A bracketed gap costs its bracket size divided by the measured rate, unless the plugin lists the block.
+- **Full rescan:** rescanning the whole located range (5,751,638–15,333,353, 9.58M blocks) would take about 2.2 days at 50 blocks/s and 11 days at 10 blocks/s. It is never started automatically.
+
+**Limitations.**
+- A gap the plugin misses and the budget cannot cover stays open, and the ranges stay unverified.
+- A trailing gap of a rarely used token, or a missing claim on an old claimable, can have a bracket of millions of blocks. If the node serves historical state (`invokefunctionhistoric`, or `findstates` with full state), a bisection over the contract nonce could narrow such brackets to single blocks. That is not implemented.
+- The worker stops when it is `blocked`. Raise the budget or enable the plugin, then restart it.
+
 ### Repairing mirrored message source provenance
 
 Before this fix, a Neo X `NeoToEvmRootUpdate` processed before the N3 `MessageSend` it relays wrote the `message|neo_n3->neo_x` **source** state from the Neo X observation: the right nonce and root, but block `0`, no transaction, and the Neo X block time. Because a same-nonce state with a root was never replaced, the real N3 request (live, recovered or rebuilt at startup) never superseded it, and `GET /sync/instances` reported source block `0` at an old time. The mirror now writes synthetic source bookkeeping (no block, transaction or time), verified source evidence replaces bookkeeping at the same nonce, and the API reports such a source as `src_synthetic` with `src_block_number` and `src_observed_at` absent. A stored state written before the fix is detected by its signature (message deposit source, block `0`, no transaction) and reported the same way without any write; block `0` with a transaction remains a valid observation.

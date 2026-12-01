@@ -122,6 +122,11 @@ cp .env.example .env
 | `HEALTH_RPC_FAILURE_WINDOW_SECONDS` | `120` | A chain tip RPC failing longer than this is unhealthy |
 | `HEALTH_STALL_WINDOW_SECONDS` | `300` | Chain tip ahead and no indexing progress longer than this is unhealthy |
 | `HEALTH_RELAY_WINDOW_MINUTES` | `30` | Source nonce ahead with no relay progress longer than this is degraded |
+| `N3_VERIFY_ENABLED` | `false` | Run the N3 recovery verification worker (#46); see docs/operation-lifecycle.md |
+| `N3_VERIFY_RPC_ENDPOINT` | | The one N3 node the verification reads and scans |
+| `N3_VERIFY_SCAN_BUDGET_BLOCKS` | `0` | Blocks verification may fully scan over the whole run |
+| `N3_VERIFY_BATCH_BLOCKS` | `100` | Blocks per committed verification batch |
+| `N3_VERIFY_CONCURRENCY` | `4` | Parallel block fetches for verification |
 | `DISCORD_WEBHOOK_URL` | | Discord webhook URL for alerts |
 | `SMTP_HOST` | | SMTP server host |
 | `SMTP_PORT` | `587` | SMTP server port |
@@ -174,6 +179,7 @@ go run ./cmd/server recover begin --chain neo_x --start 0 --target checkpoint
 go run ./cmd/server recover run --chain neo_x      # bridge logs only; claims deferred
 go run ./cmd/server recover claims --chain neo_x   # reconcile silent token claims
 go run ./cmd/server recover status
+go run ./cmd/server recover verify-preflight      # N3 verification endpoint check and scan rate (#46)
 ```
 
 Run live status dashboard:
@@ -191,6 +197,7 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 - `GET /health` - Operational health snapshot; see [Operational health](#operational-health)
 - `GET /health/bridges` - Health per bridge type (native/token/message)
 - `GET /health/delays` - Average completion times (24h/7d)
+- `GET /recovery/verification` - N3 recovery verification progress (#46)
 
 ### Indexing State
 
