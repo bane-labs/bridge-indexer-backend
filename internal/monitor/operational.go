@@ -64,7 +64,8 @@ type OperationalHealthMonitor struct {
 	evalMu sync.Mutex
 	chains map[string]*chainTrack
 	relay  map[string]relayTrack
-	// Instances whose destination was ahead at the previous evaluation.
+	// Instances whose destination was ahead with complete source evidence
+	// at the previous evaluation.
 	ahead map[string]bool
 }
 
@@ -189,18 +190,21 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		}
 	}
 
-	// Stored directional state, reusing the per-instance classification.
+	// The token contracts whose pair flags to read.
 	rows, err := m.sync.ComputeAll()
 	if err != nil {
 		return nil, err
 	}
-	rows = withOperatedInstances(rows)
 	tokens := map[string][]string{}
 	for _, r := range rows {
 		if r.SrcToken != nil && r.DstToken != nil {
-			tokens[r.SrcChain] = append(tokens[r.SrcChain], *r.SrcToken)
-			tokens[r.DstChain] = append(tokens[r.DstChain], *r.DstToken)
+			tokens[r.SrcChain] = append(tokens[r.SrcChain], normalizeToken(*r.SrcToken))
+			tokens[r.DstChain] = append(tokens[r.DstChain], normalizeToken(*r.DstToken))
 		}
+	}
+	for chain, t := range tokens {
+		slices.Sort(t)
+		tokens[chain] = slices.Compact(t)
 	}
 
 	// Chain observations, each chain independently and concurrently.
@@ -286,6 +290,12 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		return indexing[chain] == "current" && (proven[chain] || block != nil && t != nil && t.seen && *block > t.liveFrom)
 	}
 
+	// Stored directional state, read after the indexed heights it is judged
+	// against, reusing the per-instance classification.
+	if rows, err = m.sync.ComputeAll(); err != nil {
+		return nil, err
+	}
+	rows = withOperatedInstances(rows)
 	h.Sync = rollup(rows)
 	seenRelay, ahead := map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
@@ -304,8 +314,8 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 			// Verified only when a source request at the destination's nonce
 			// would have been observed, on two consecutive checks (a request
 			// in the latest unindexed source block can be relayed already).
-			ahead[r.ID] = true
-			if complete(r.SrcChain, r.SrcBlockNumber) && m.ahead[r.ID] {
+			ahead[r.ID] = complete(r.SrcChain, r.SrcBlockNumber)
+			if ahead[r.ID] && m.ahead[r.ID] {
 				issue.Code, issue.Severity, issue.Message = "destination_ahead", "critical", "The destination nonce is ahead of the source nonce, and source evidence is complete."
 			} else {
 				issue.Code, issue.Severity, issue.Message = "destination_ahead_unverified", "unknown",
@@ -400,6 +410,17 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 
 	finish(h, !anyOpen)
 	return h, nil
+}
+
+// IndexedToTip reports from the latest snapshot whether chain was indexed
+// to its tip; known is false before the first check or without a tip.
+func (m *OperationalHealthMonitor) IndexedToTip(chain string) (current, known bool) {
+	s := m.Snapshot()
+	c, ok := s.Chains[chain]
+	if s.CheckedAt == nil || !ok || c.Indexing == "unavailable" {
+		return false, false
+	}
+	return c.Indexing == "current", true
 }
 
 func dirIndex(dir types.Direction) int {

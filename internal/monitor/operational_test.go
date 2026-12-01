@@ -354,6 +354,10 @@ func TestHealthDestinationAhead(t *testing.T) {
 	// The source chain behind its tip: its observation may be stale.
 	g.tips["neo_n3"] = 2600
 	expect(t, g.eval(), types.OperationalUnknown, "destination_ahead_unverified")
+	// Incomplete, then complete: the first complete check is not enough.
+	g.tips["neo_n3"] = 2500
+	expect(t, g.eval(), types.OperationalUnknown, "destination_ahead_unverified")
+	expect(t, g.eval(), types.OperationalUnhealthy, "destination_ahead")
 
 	// Proven source coverage verifies an older source observation.
 	k := newHealthFixture(t)
