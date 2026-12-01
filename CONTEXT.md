@@ -39,7 +39,7 @@ A message that can be executed after arrival. Its recorded execution result may 
 A message delivered for storage with no execution requirement.
 
 **Result message**
-A message carrying a previous message's execution result, with no execution requirement of its own.
+A message carrying an executed message's stored result back in the opposite direction, with its own nonce and no execution requirement. Anyone may send one with `sendResultMessage`, only when the result was stored (`storeResult`), and any number of times. Nothing sends one automatically, so its absence is never outstanding work.
 
 **Directional sync**
 Agreement between the source's requested nonce/root and the destination's received nonce/root. Operations awaiting a claim or execution can belong to a synced direction.
