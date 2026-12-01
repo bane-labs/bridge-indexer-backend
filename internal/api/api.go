@@ -228,10 +228,15 @@ func (h *Handler) GetOperations(c echo.Context) error {
 // GetOperationByNonce godoc
 // @Summary      Get operations by nonce
 // @Description  Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,
-// @Description  each with the lifecycle projection described for GET /operations.
+// @Description  each with the lifecycle projection described for GET /operations. A nonce alone is not an identity:
+// @Description  every bridge type and direction has its own nonces. With bridge_type and direction (both required
+// @Description  together) it returns that identity only (every token pair of a token nonce), read by key without
+// @Description  scanning other operations; use them to follow message.result_messages and message.related_message.
 // @Tags         operations
 // @Produce      json
-// @Param        nonce  path  int  true  "Operation nonce"
+// @Param        nonce        path   int     true   "Operation nonce"
+// @Param        bridge_type  query  string  false  "Exact identity: bridge type (with direction)"  Enums(native, token, message)
+// @Param        direction    query  string  false  "Exact identity: direction (with bridge_type)"  Enums(deposit, withdrawal)
 // @Success      200  {array}   Operation
 // @Failure      400  {object}  ErrorResponse
 // @Failure      404  {object}  ErrorResponse
@@ -243,7 +248,17 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid nonce"})
 	}
 
-	results, err := h.opStore.GetOperationsByNonce(nonce)
+	bt, dir := types.BridgeType(c.QueryParam("bridge_type")), types.Direction(c.QueryParam("direction"))
+	var results []types.BridgeOperation
+	switch {
+	case bt == "" && dir == "":
+		results, err = h.opStore.GetOperationsByNonce(nonce)
+	case (bt != types.BridgeTypeNative && bt != types.BridgeTypeToken && bt != types.BridgeTypeMessage) ||
+		(dir != types.DirectionDeposit && dir != types.DirectionWithdrawal):
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "bridge_type (native, token, message) and direction (deposit, withdrawal) are required together"})
+	default:
+		results, err = h.opStore.GetOperationsByIdentity(bt, dir, nonce)
+	}
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}

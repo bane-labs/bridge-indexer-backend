@@ -926,6 +926,42 @@ definitions:
       tx_hash:
         type: string
     type: object
+  internal_api.ExecutionResult:
+    properties:
+      chain:
+        description: |-
+          Chain that executed the message: "neo_x" (N3 to Neo X messages) or
+          "neo_n3" (Neo X to N3 messages).
+        enum:
+        - neo_x
+        - neo_n3
+        type: string
+      chunks:
+        description: |-
+          N3 only: the number of Execution events. 1: the result was emitted
+          whole. More: its StdLib serialization exceeded the contract's
+          maxMessageSize, was emitted in chunks, and result is reassembled
+          from them.
+        type: integer
+      result:
+        description: |-
+          N3 only: the target call's return value as a typed stack item in
+          neo-go typed JSON (ByteString and Buffer values base64; a void method
+          gives {"type":"Any"}). A failing N3 call aborts the execution, so
+          there is no failed N3 result.
+        type: object
+      return_data:
+        description: |-
+          Neo X only: the call's raw return data (revert data when it failed),
+          hex with 0x prefix; "0x" is empty.
+        type: string
+      success:
+        description: |-
+          Neo X only: the target call's success flag. False when the call
+          failed and the message allowed failure (a call that may not fail
+          reverts the execution, which then does not happen).
+        type: boolean
+    type: object
   internal_api.IndexerStateResponse:
     properties:
       neo_n3:
@@ -979,6 +1015,12 @@ definitions:
     type: object
   internal_api.MessageInfo:
     properties:
+      execution_result:
+        allOf:
+        - $ref: '#/definitions/internal_api.ExecutionResult'
+        description: |-
+          The result emitted when the message executed. Present with execution
+          evidence, whatever metadata.store_result says.
       metadata:
         allOf:
         - $ref: '#/definitions/internal_api.MessageMetadata'
@@ -1004,6 +1046,18 @@ definitions:
           metadata or any execution result), hex with 0x prefix. "0x" is an
           observed empty message. Absent: unknown (not indexed yet).
         type: string
+      related_message:
+        allOf:
+        - $ref: '#/definitions/internal_api.RelatedMessage'
+        description: |-
+          Result messages: the executable message this one answers. Absent
+          when its metadata is unknown.
+      result_messages:
+        allOf:
+        - $ref: '#/definitions/internal_api.ResultMessages'
+        description: |-
+          Executable messages: the result messages sent back, and whether the
+          lookup is complete.
       type:
         description: '"execute", "store" or "return". Absent: unknown.'
         enum:
@@ -1023,7 +1077,11 @@ definitions:
           metadata
         type: string
       store_result:
-        description: 'Executable messages: whether the execution result is sent back.'
+        description: |-
+          Executable messages: whether the destination contract stores the
+          execution result. Only a stored result can later be sent back, by
+          anyone calling sendResultMessage; storing it never sends it. The
+          emitted result (execution_result) is observable either way.
         type: boolean
       timestamp:
         description: |-
@@ -1161,6 +1219,89 @@ definitions:
           $ref: '#/definitions/internal_api.Operation'
         type: array
       total:
+        type: integer
+    type: object
+  internal_api.RelatedMessage:
+    properties:
+      direction:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+        enum:
+        - deposit
+        - withdrawal
+      found:
+        description: Whether the original's operation record is stored.
+        type: boolean
+      nonce:
+        type: integer
+    type: object
+  internal_api.ResultMessage:
+    properties:
+      direction:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+        description: |-
+          Identity of the result message: bridge_type message, this direction
+          and nonce (GET /operations/{nonce}?bridge_type=message&direction=…).
+        enum:
+        - deposit
+        - withdrawal
+      found:
+        description: Whether its operation record is stored.
+        type: boolean
+      metadata_source:
+        description: |-
+          Where its related nonce was read: "source" (MessageSend) or
+          "destination_store" (Store metadata).
+        enum:
+        - source
+        - destination_store
+        type: string
+      nonce:
+        type: integer
+      settledAt:
+        description: Block time and transaction of its arrival; present when settled.
+        format: date-time
+        type: string
+      settlement_tx_hash:
+        type: string
+      settlementStatus:
+        description: |-
+          Its arrival, as the operation's own settlementStatus: "settled", or
+          "not_settled" only on proven destination coverage. Absent: unknown.
+        enum:
+        - settled
+        - not_settled
+        type: string
+    type: object
+  internal_api.ResultMessages:
+    properties:
+      items:
+        description: Result messages whose metadata names this message, by nonce.
+        items:
+          $ref: '#/definitions/internal_api.ResultMessage'
+        type: array
+      lookup:
+        description: |-
+          "complete": every result message sent from searched_chain up to
+          searched_through is listed. "incomplete": items may be missing (see
+          lookup_reason); the items found are still listed.
+        enum:
+        - complete
+        - incomplete
+        type: string
+      lookup_reason:
+        type: string
+      searched_chain:
+        description: |-
+          The chain result messages are sent from: the one that executed this
+          message.
+        enum:
+        - neo_x
+        - neo_n3
+        type: string
+      searched_through:
+        description: Block height through which the search is complete; with "complete".
         type: integer
     type: object
   internal_api.VerificationResponse:
@@ -1319,13 +1460,31 @@ paths:
     get:
       description: |-
         Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,
-        each with the lifecycle projection described for GET /operations.
+        each with the lifecycle projection described for GET /operations. A nonce alone is not an identity:
+        every bridge type and direction has its own nonces. With bridge_type and direction (both required
+        together) it returns that identity only (every token pair of a token nonce), read by key without
+        scanning other operations; use them to follow message.result_messages and message.related_message.
       parameters:
       - description: Operation nonce
         in: path
         name: nonce
         required: true
         type: integer
+      - description: 'Exact identity: bridge type (with direction)'
+        enum:
+        - native
+        - token
+        - message
+        in: query
+        name: bridge_type
+        type: string
+      - description: 'Exact identity: direction (with bridge_type)'
+        enum:
+        - deposit
+        - withdrawal
+        in: query
+        name: direction
+        type: string
       produces:
       - application/json
       responses:

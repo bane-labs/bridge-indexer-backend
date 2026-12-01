@@ -184,7 +184,7 @@ const docTemplate = `{
         },
         "/operations/{nonce}": {
             "get": {
-                "description": "Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,\neach with the lifecycle projection described for GET /operations.",
+                "description": "Returns all bridge operations matching the given nonce across all bridge types, directions and token pairs,\neach with the lifecycle projection described for GET /operations. A nonce alone is not an identity:\nevery bridge type and direction has its own nonces. With bridge_type and direction (both required\ntogether) it returns that identity only (every token pair of a token nonce), read by key without\nscanning other operations; use them to follow message.result_messages and message.related_message.",
                 "produces": [
                     "application/json"
                 ],
@@ -199,6 +199,27 @@ const docTemplate = `{
                         "name": "nonce",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "native",
+                            "token",
+                            "message"
+                        ],
+                        "type": "string",
+                        "description": "Exact identity: bridge type (with direction)",
+                        "name": "bridge_type",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "deposit",
+                            "withdrawal"
+                        ],
+                        "type": "string",
+                        "description": "Exact identity: direction (with bridge_type)",
+                        "name": "direction",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1483,6 +1504,35 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_api.ExecutionResult": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "description": "Chain that executed the message: \"neo_x\" (N3 to Neo X messages) or\n\"neo_n3\" (Neo X to N3 messages).",
+                    "type": "string",
+                    "enum": [
+                        "neo_x",
+                        "neo_n3"
+                    ]
+                },
+                "chunks": {
+                    "description": "N3 only: the number of Execution events. 1: the result was emitted\nwhole. More: its StdLib serialization exceeded the contract's\nmaxMessageSize, was emitted in chunks, and result is reassembled\nfrom them.",
+                    "type": "integer"
+                },
+                "result": {
+                    "description": "N3 only: the target call's return value as a typed stack item in\nneo-go typed JSON (ByteString and Buffer values base64; a void method\ngives {\"type\":\"Any\"}). A failing N3 call aborts the execution, so\nthere is no failed N3 result.",
+                    "type": "object"
+                },
+                "return_data": {
+                    "description": "Neo X only: the call's raw return data (revert data when it failed),\nhex with 0x prefix; \"0x\" is empty.",
+                    "type": "string"
+                },
+                "success": {
+                    "description": "Neo X only: the target call's success flag. False when the call\nfailed and the message allowed failure (a call that may not fail\nreverts the execution, which then does not happen).",
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_api.IndexerStateResponse": {
             "type": "object",
             "properties": {
@@ -1571,6 +1621,14 @@ const docTemplate = `{
         "internal_api.MessageInfo": {
             "type": "object",
             "properties": {
+                "execution_result": {
+                    "description": "The result emitted when the message executed. Present with execution\nevidence, whatever metadata.store_result says.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.ExecutionResult"
+                        }
+                    ]
+                },
                 "metadata": {
                     "description": "Decoded metadata.",
                     "allOf": [
@@ -1599,6 +1657,22 @@ const docTemplate = `{
                     "description": "The raw message bytes (the MessageSend message argument, not its\nmetadata or any execution result), hex with 0x prefix. \"0x\" is an\nobserved empty message. Absent: unknown (not indexed yet).",
                     "type": "string"
                 },
+                "related_message": {
+                    "description": "Result messages: the executable message this one answers. Absent\nwhen its metadata is unknown.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.RelatedMessage"
+                        }
+                    ]
+                },
+                "result_messages": {
+                    "description": "Executable messages: the result messages sent back, and whether the\nlookup is complete.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/internal_api.ResultMessages"
+                        }
+                    ]
+                },
                 "type": {
                     "description": "\"execute\", \"store\" or \"return\". Absent: unknown.",
                     "type": "string",
@@ -1622,7 +1696,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "store_result": {
-                    "description": "Executable messages: whether the execution result is sent back.",
+                    "description": "Executable messages: whether the destination contract stores the\nexecution result. Only a stored result can later be sent back, by\nanyone calling sendResultMessage; storing it never sends it. The\nemitted result (execution_result) is observable either way.",
                     "type": "boolean"
                 },
                 "timestamp": {
@@ -1786,6 +1860,112 @@ const docTemplate = `{
                     }
                 },
                 "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_api.RelatedMessage": {
+            "type": "object",
+            "properties": {
+                "direction": {
+                    "enum": [
+                        "deposit",
+                        "withdrawal"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                        }
+                    ]
+                },
+                "found": {
+                    "description": "Whether the original's operation record is stored.",
+                    "type": "boolean"
+                },
+                "nonce": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_api.ResultMessage": {
+            "type": "object",
+            "properties": {
+                "direction": {
+                    "description": "Identity of the result message: bridge_type message, this direction\nand nonce (GET /operations/{nonce}?bridge_type=message\u0026direction=…).",
+                    "enum": [
+                        "deposit",
+                        "withdrawal"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                        }
+                    ]
+                },
+                "found": {
+                    "description": "Whether its operation record is stored.",
+                    "type": "boolean"
+                },
+                "metadata_source": {
+                    "description": "Where its related nonce was read: \"source\" (MessageSend) or\n\"destination_store\" (Store metadata).",
+                    "type": "string",
+                    "enum": [
+                        "source",
+                        "destination_store"
+                    ]
+                },
+                "nonce": {
+                    "type": "integer"
+                },
+                "settledAt": {
+                    "description": "Block time and transaction of its arrival; present when settled.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "settlementStatus": {
+                    "description": "Its arrival, as the operation's own settlementStatus: \"settled\", or\n\"not_settled\" only on proven destination coverage. Absent: unknown.",
+                    "type": "string",
+                    "enum": [
+                        "settled",
+                        "not_settled"
+                    ]
+                },
+                "settlement_tx_hash": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_api.ResultMessages": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "description": "Result messages whose metadata names this message, by nonce.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_api.ResultMessage"
+                    }
+                },
+                "lookup": {
+                    "description": "\"complete\": every result message sent from searched_chain up to\nsearched_through is listed. \"incomplete\": items may be missing (see\nlookup_reason); the items found are still listed.",
+                    "type": "string",
+                    "enum": [
+                        "complete",
+                        "incomplete"
+                    ]
+                },
+                "lookup_reason": {
+                    "type": "string"
+                },
+                "searched_chain": {
+                    "description": "The chain result messages are sent from: the one that executed this\nmessage.",
+                    "type": "string",
+                    "enum": [
+                        "neo_x",
+                        "neo_n3"
+                    ]
+                },
+                "searched_through": {
+                    "description": "Block height through which the search is complete; with \"complete\".",
                     "type": "integer"
                 }
             }

@@ -78,6 +78,15 @@ type MessageInfo struct {
 	// The source MessageSend event raw_hex was read from (payload omitted).
 	// Present with raw_hex.
 	RawEvidence *Evidence `json:"raw_evidence,omitempty"`
+	// The result emitted when the message executed. Present with execution
+	// evidence, whatever metadata.store_result says.
+	ExecutionResult *ExecutionResult `json:"execution_result,omitempty"`
+	// Executable messages: the result messages sent back, and whether the
+	// lookup is complete.
+	ResultMessages *ResultMessages `json:"result_messages,omitempty"`
+	// Result messages: the executable message this one answers. Absent
+	// when its metadata is unknown.
+	RelatedMessage *RelatedMessage `json:"related_message,omitempty"`
 }
 
 // MessageMetadata is the decoded AMB message metadata.
@@ -87,7 +96,10 @@ type MessageMetadata struct {
 	// remain exact in metadata_hex.
 	Timestamp *uint64 `json:"timestamp,omitempty"`
 	Sender    string  `json:"sender,omitempty"` // Neo X address or N3 script hash (LE); only from source MessageSend metadata
-	// Executable messages: whether the execution result is sent back.
+	// Executable messages: whether the destination contract stores the
+	// execution result. Only a stored result can later be sent back, by
+	// anyone calling sendResultMessage; storing it never sends it. The
+	// emitted result (execution_result) is observable either way.
 	StoreResult *bool `json:"store_result,omitempty"`
 	// Result messages: the nonce of the message the result belongs to.
 	RelatedMessageNonce *string `json:"related_message_nonce,omitempty"`
@@ -191,6 +203,8 @@ type projector struct {
 	neoxGaps []datastore.NeoXClaimTraceGap // read once per request, on first need
 	gapsRead bool
 	now      time.Time // request time: reference for an open execution window
+
+	resultIndex *datastore.ResultIndexState // read once per request, on first need
 }
 
 func (p *projector) coverageOf(chain string) (datastore.DestinationCoverage, error) {
@@ -297,7 +311,10 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 			out.Lifecycle.Unknown = append(out.Lifecycle.Unknown, "executionStatus")
 		}
 	}
-	return out, p.executionAvailability(&out, op, l, cov)
+	if err := p.executionAvailability(&out, op, l, cov); err != nil {
+		return out, err
+	}
+	return out, p.messageRelations(&out, op, l, cov)
 }
 
 // executionAvailability projects whether an executable message can still
