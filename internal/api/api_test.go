@@ -409,3 +409,31 @@ func TestAmountFormatContract(t *testing.T) {
 		check(bt, in)
 	}
 }
+
+// GET /recovery/verification reports nulls before any run, then the
+// persisted progress.
+func TestGetRecoveryVerification(t *testing.T) {
+	e, _, opStore := setup(t)
+	get := func() map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/recovery/verification", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := get(); out["verification"] != nil || out["recovery"] != nil {
+		t.Fatalf("empty: %v", out)
+	}
+	if err := opStore.SaveVerificationState(&datastore.VerificationState{Phase: "blocked", ScannedBlocks: 50, ScanSeconds: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if out := get(); out["verification"].(map[string]any)["phase"] != "blocked" || out["blocks_per_second"] != float64(5) {
+		t.Fatalf("state: %v", out)
+	}
+}
