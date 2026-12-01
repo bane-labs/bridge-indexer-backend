@@ -26,6 +26,7 @@ type OperationalHealthConfig struct {
 	RelayWindow      time.Duration // source ahead with no relay progress this long: degraded
 	// RelayAfter is the relay threshold per bridge type (the stuck
 	// threshold): an operation not arrived by then is overdue or unverified.
+	// Nil means no threshold: nothing counts as awaiting.
 	RelayAfter func(types.BridgeType) time.Duration
 }
 
@@ -364,10 +365,13 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 	}
 	m.ahead = ahead
 
-	// Relay obligations, from lifecycle evidence. Every operation that has
-	// not arrived is in the legacy pending or stuck status (a legacy
-	// completion needs a destination event), so the status index bounds the
-	// candidates; arrival itself is read from the settlement evidence.
+	// Relay obligations, from lifecycle evidence. An operation that has not
+	// arrived is in the legacy pending or stuck status (a legacy completion
+	// needs a destination event), so the status index bounds the candidates;
+	// arrival itself is read from the settlement evidence. Exception: Neo X
+	// to N3 store-only and result messages are stored completed when sent
+	// (no execution expected), so they are never candidates and an unrelayed
+	// one is not counted.
 	destComplete := func(dst string) bool { return proven[dst] && indexing[dst] == "current" }
 	for i := range h.Bridges {
 		b := &h.Bridges[i]
@@ -396,7 +400,7 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 					continue // arrived: any claim or execution is the recipient's, not the relayer's
 				}
 				d := &b.Directions[dirIndex(op.Direction)].Relay
-				if now.Sub(op.Timestamp) < after {
+				if now.Sub(op.Timestamp) <= after { // the stuck detector's boundary too
 					d.Awaiting++
 					continue
 				}

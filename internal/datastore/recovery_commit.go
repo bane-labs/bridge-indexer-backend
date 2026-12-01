@@ -438,8 +438,10 @@ func completeInsertedFromDeferred(txn *badger.Txn, op *types.BridgeOperation, id
 // send one stale alert per historical operation; the stored legacy state is
 // the same. Younger operations stay pending for the detector. The lifecycle
 // stays unknown, and destination evidence found later still completes the
-// operation. Neo X to N3 message withdrawals stay pending, as in live
-// indexing, where they are never considered stuck.
+// operation. Neo X to N3 message withdrawals stay pending: live indexing
+// marks one stuck (and alerts) only once its missing arrival is established
+// on proven N3 coverage, so a recovered one that never arrived can still
+// raise one late alert then.
 func markRecoveredWithoutDestination(txn *badger.Txn, op *types.BridgeOperation, staleBefore map[types.BridgeType]time.Time) (bool, error) {
 	key := operationKeyForOp(op)
 	var current types.BridgeOperation

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,7 +91,7 @@ func TestRelayInFlightOverdueAndUnverified(t *testing.T) {
 	if r := f.relay(h, nativeIdx, types.DirectionDeposit); r != (types.RelayCounts{Awaiting: 1, Overdue: 1}) || h.Bridges[nativeIdx].Stuck != 1 {
 		t.Fatalf("overdue: %+v", h.Bridges[nativeIdx])
 	}
-	if h.Issues[0].Message == "" || h.Issues[0].Direction != types.DirectionDeposit {
+	if !strings.Contains(h.Issues[0].Message, "Investigate the relayer") || h.Issues[0].Direction != types.DirectionDeposit {
 		t.Fatalf("issue: %+v", h.Issues[0])
 	}
 	f.op(types.BridgeTypeNative, types.DirectionDeposit, 3, 2*time.Hour, types.StatusPending)
@@ -135,7 +136,9 @@ func TestRelayMessages(t *testing.T) {
 	executable := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 1, 3*time.Hour, types.StatusPending)
 	f.fact(executable, datastore.FactSettlement, "neo_n3", "")
 	f.fact(executable, datastore.FactMessageType, "neo_x", "execute")
-	store := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 2, 3*time.Hour, types.StatusPending)
+	// The indexer stores Neo X to N3 store-only messages completed when sent:
+	// never a candidate (an unrelayed one is not counted; see the README).
+	store := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 2, 3*time.Hour, types.StatusCompleted)
 	f.fact(store, datastore.FactSettlement, "neo_n3", "")
 	f.fact(store, datastore.FactMessageType, "neo_x", "store")
 	result := f.op(types.BridgeTypeMessage, types.DirectionDeposit, 3, 3*time.Hour, types.StatusPending)
@@ -198,5 +201,27 @@ func TestRelayThreeArrivedMessages(t *testing.T) {
 	}
 	if len(f.alerts.alerts) != 0 {
 		t.Fatalf("alerts: %+v", f.alerts.alerts)
+	}
+}
+
+// The threshold boundary is in flight (as for the stuck detector); a token
+// withdrawal and a message deposit that have not arrived are counted too.
+func TestRelayBoundaryTokensAndMessageDeposits(t *testing.T) {
+	f := newRelayFixture(t)
+	f.proveCoverage("neo_n3", 2400)
+	f.proveCoverage("neo_x", 1200)
+	f.op(types.BridgeTypeNative, types.DirectionDeposit, 1, 10*time.Minute, types.StatusPending)
+	f.op(types.BridgeTypeToken, types.DirectionWithdrawal, 2, 3*time.Hour, types.StatusStuck, "0xaa", "0xbb")
+	f.op(types.BridgeTypeMessage, types.DirectionDeposit, 3, time.Minute, types.StatusPending)
+	h := f.eval()
+	expect(t, h, types.OperationalDegraded, "operations_stuck")
+	if r := f.relay(h, nativeIdx, types.DirectionDeposit); r != (types.RelayCounts{Awaiting: 1}) {
+		t.Fatalf("boundary: %+v", r)
+	}
+	if r := f.relay(h, tokenIdx, types.DirectionWithdrawal); r != (types.RelayCounts{Overdue: 1}) || h.Issues[0].BridgeType != types.BridgeTypeToken {
+		t.Fatalf("token: %+v %+v", r, h.Issues)
+	}
+	if r := f.relay(h, messageIdx, types.DirectionDeposit); r != (types.RelayCounts{Awaiting: 1}) {
+		t.Fatalf("message deposit: %+v", r)
 	}
 }
