@@ -100,7 +100,13 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 			d.logger.Error("Failed to classify overdue operation", "nonce", op.Nonce, "error", err)
 			continue
 		}
-		if class == arrivalExempt || class == arrivalUnverified && !atTip {
+		if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal && class != arrivalMissing {
+			// Executing an arrived message is the recipient's choice, so its
+			// legacy status stays pending, as before. Only an established
+			// missing arrival (a relay failure) is marked and alerted.
+			continue
+		}
+		if class == arrivalUnverified && !atTip {
 			continue // checked again once the destination is indexed to its tip
 		}
 
@@ -142,19 +148,16 @@ const (
 	arrivalMissing    arrivalClass = iota // no arrival, on a destination whose evidence is complete
 	arrivalVerified                       // arrived: awaiting a claim or execution at most
 	arrivalUnverified                     // no arrival evidence, but its absence is not established
-	arrivalExempt                         // message withdrawals execute at the recipient's discretion
 )
 
 // classifyOverdue applies the settlement-first rule to an overdue
 // operation: verified arrival means it is not relay-stuck, whatever its
 // claim or execution; missing arrival needs an operation with a lifecycle
 // identity and complete destination evidence (complete(dstChain): proven
-// coverage, indexed to the tip).
+// coverage, indexed to the tip). Relay is owed for every bridge type and
+// direction, messages included; executing a message after it arrived is
+// up to its recipient and is not part of this classification.
 func classifyOverdue(opStore *datastore.OperationStore, op *types.BridgeOperation, complete func(chain string) bool) (arrivalClass, error) {
-	// Existing stuck rule: never executing a message is a valid recipient choice.
-	if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal {
-		return arrivalExempt, nil
-	}
 	l, identified, err := opStore.LifecycleForOperation(op)
 	if err != nil {
 		return 0, err

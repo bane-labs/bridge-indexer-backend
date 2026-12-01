@@ -419,20 +419,20 @@ definitions:
           $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionHealth'
         type: array
       pending:
+        description: |-
+          Deprecated: operations in the legacy pending status. It includes
+          operations that arrived and await a claim or message execution, so it
+          is not a relay measure; use directions[].relay.
         type: integer
       status:
         $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.HealthStatus'
       stuck:
-        description: |-
-          Operations past the stuck threshold without arrival evidence, on a
-          destination chain whose coverage is proven.
+        description: Relay overdue in both directions (the sum of directions[].relay.overdue).
         type: integer
       stuckUnverified:
         description: |-
-          Operations past the stuck threshold without arrival evidence, on a
-          destination chain whose coverage is not proven: relay delay cannot be
-          assessed. Arrived operations awaiting a claim or execution are in
-          neither count.
+          Arrival unverified in both directions (the sum of
+          directions[].relay.unverified).
         type: integer
       uptime_percentage:
         type: number
@@ -540,6 +540,10 @@ definitions:
         items:
           type: string
         type: array
+      relay:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.RelayCounts'
+        description: Relay obligations of this direction.
       srcChain:
         type: string
     type: object
@@ -771,6 +775,27 @@ definitions:
     - OperationalUnhealthy
     - OperationalPaused
     - OperationalUnknown
+  github_com_bane-labs_bridge-indexer-backend_internal_types.RelayCounts:
+    properties:
+      awaiting:
+        description: |-
+          Requested on the source chain, not arrived yet, within the relay
+          threshold (STUCK_THRESHOLD_*): in flight, no action.
+        type: integer
+      overdue:
+        description: |-
+          Not arrived past the relay threshold, and the destination chain's
+          evidence is complete (history verified, indexed to its tip): the
+          relayer has not delivered them; investigate the relayer.
+        type: integer
+      unverified:
+        description: |-
+          Past the relay threshold without arrival evidence, but the destination
+          evidence is incomplete (unverified history, indexing behind, or an
+          operation without a lifecycle identity): whether they arrived is
+          unknown. Not an alert.
+        type: integer
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.SyncCounts:
     properties:
       root_mismatch:

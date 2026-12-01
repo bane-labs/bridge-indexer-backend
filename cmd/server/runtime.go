@@ -219,7 +219,10 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 				}, common.HexToAddress(cfg.NeoXTokenBridge), common.HexToAddress(cfg.NeoXMessageBridge)),
 			},
 		},
-		monitor.OperationalHealthConfig{Interval: cfg.HealthCheckInterval, RPCFailureWindow: cfg.HealthRPCFailure, StallWindow: cfg.HealthStall, RelayWindow: cfg.HealthRelay}, logger)
+		monitor.OperationalHealthConfig{Interval: cfg.HealthCheckInterval, RPCFailureWindow: cfg.HealthRPCFailure, StallWindow: cfg.HealthStall, RelayWindow: cfg.HealthRelay,
+			// The stuck alerts' thresholds, so health and alerts agree on overdue.
+			RelayAfter: monitor.StuckThresholds{Default: cfg.StuckThreshold, Native: cfg.StuckThresholdNative, Token: cfg.StuckThresholdToken, Message: cfg.StuckThresholdMessage}.ForBridgeType},
+		logger)
 	stuckDetector.SetIndexedToTip(operational.IndexedToTip)
 
 	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, logger)

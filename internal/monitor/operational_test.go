@@ -454,11 +454,15 @@ func TestHealthStuckClassification(t *testing.T) {
 	}
 	save(types.BridgeTypeNative, types.DirectionDeposit, 1)
 	arrived := save(types.BridgeTypeNative, types.DirectionDeposit, 2)
-	save(types.BridgeTypeMessage, types.DirectionWithdrawal, 3) // existing exclusion
+	message := save(types.BridgeTypeMessage, types.DirectionWithdrawal, 3) // arrived on N3, awaiting execution
 	ev := datastore.LifecycleEvidence{Kind: "event", Chain: "neo_x", Contract: "bridge", BlockHeight: 50, BlockHash: "b50", TxHash: "relay", ObservedAt: t0, Position: "1",
 		Payload: json.RawMessage(`{"root":"r"}`)}
-	if err := f.opStore.ApplyLifecycleObservations([]datastore.LifecycleObservation{{Identity: datastore.OperationIdentity{BridgeType: arrived.BridgeType,
-		Direction: arrived.Direction, Nonce: arrived.Nonce}, Fact: datastore.FactSettlement, Evidence: ev}}); err != nil {
+	n3ev := ev
+	n3ev.Chain, n3ev.Kind = "neo_n3", "notification"
+	if err := f.opStore.ApplyLifecycleObservations([]datastore.LifecycleObservation{
+		{Identity: datastore.OperationIdentity{BridgeType: arrived.BridgeType, Direction: arrived.Direction, Nonce: arrived.Nonce}, Fact: datastore.FactSettlement, Evidence: ev},
+		{Identity: datastore.OperationIdentity{BridgeType: message.BridgeType, Direction: message.Direction, Nonce: message.Nonce}, Fact: datastore.FactSettlement, Evidence: n3ev},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	h := f.eval()

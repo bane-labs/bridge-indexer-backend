@@ -104,15 +104,34 @@ type BridgeOperationalHealth struct {
 	*BridgeHealth
 	BridgeType BridgeType        `json:"bridgeType"`
 	Directions []DirectionHealth `json:"directions"`
-	Pending    int               `json:"pending"`
-	// Operations past the stuck threshold without arrival evidence, on a
-	// destination chain whose coverage is proven.
+	// Deprecated: operations in the legacy pending status. It includes
+	// operations that arrived and await a claim or message execution, so it
+	// is not a relay measure; use directions[].relay.
+	Pending int `json:"pending"`
+	// Relay overdue in both directions (the sum of directions[].relay.overdue).
 	Stuck int `json:"stuck"`
-	// Operations past the stuck threshold without arrival evidence, on a
-	// destination chain whose coverage is not proven: relay delay cannot be
-	// assessed. Arrived operations awaiting a claim or execution are in
-	// neither count.
+	// Arrival unverified in both directions (the sum of
+	// directions[].relay.unverified).
 	StuckUnverified int `json:"stuckUnverified"`
+}
+
+// RelayCounts is what the relayer still owes one direction, from lifecycle
+// evidence (arrival on the destination chain), not the legacy status.
+// Operations that arrived are in none of them, whatever their claim or
+// execution: those are recipient actions, shown in operation history.
+type RelayCounts struct {
+	// Requested on the source chain, not arrived yet, within the relay
+	// threshold (STUCK_THRESHOLD_*): in flight, no action.
+	Awaiting int `json:"awaiting"`
+	// Not arrived past the relay threshold, and the destination chain's
+	// evidence is complete (history verified, indexed to its tip): the
+	// relayer has not delivered them; investigate the relayer.
+	Overdue int `json:"overdue"`
+	// Past the relay threshold without arrival evidence, but the destination
+	// evidence is incomplete (unverified history, indexing behind, or an
+	// operation without a lifecycle identity): whether they arrived is
+	// unknown. Not an alert.
+	Unverified int `json:"unverified"`
 }
 
 // DirectionHealth is one bridge direction's pause state, read from the
@@ -132,6 +151,8 @@ type DirectionHealth struct {
 	// Token instances of an otherwise unpaused direction paused by a
 	// token-pair flag.
 	PausedInstances []string `json:"pausedInstances,omitempty"`
+	// Relay obligations of this direction.
+	Relay RelayCounts `json:"relay"`
 }
 
 // SyncRollup aggregates GET /sync/instances over every operated instance.
