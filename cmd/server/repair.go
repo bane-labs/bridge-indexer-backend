@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -102,7 +103,8 @@ recovery is run.`,
 				return fmt.Errorf("%w (stop the server first)", err)
 			}
 			defer func() { _ = store.Close() }()
-			r, err := datastore.NewOperationStore(store, nil).RepairStoreResultArrival(applyArrival)
+			opStore := datastore.NewOperationStore(store, nil)
+			r, err := opStore.RepairStoreResultArrival(applyArrival)
 			if err != nil {
 				return err
 			}
@@ -115,6 +117,33 @@ recovery is run.`,
 				return err
 			}
 			fmt.Println(string(out))
+			// Alert preview: every not_arrived message older than the
+			// message stuck threshold is marked stuck and alerted at the
+			// first stuck check on proven, current N3 coverage (unless paused).
+			threshold := cfg.StuckThresholdMessage
+			if threshold == 0 {
+				threshold = cfg.StuckThreshold
+			}
+			cov, err := opStore.DestinationCoverage("neo_n3")
+			if err != nil {
+				return err
+			}
+			notArrived, late := 0, 0
+			for _, m := range r.Messages {
+				if m.Reason == "not_arrived" {
+					notArrived++
+					if time.Since(m.SentAt) > threshold {
+						late++
+					}
+				}
+			}
+			if notArrived > 0 {
+				if cov.Proven {
+					fmt.Printf("%d not_arrived, %d older than the message stuck threshold (%s). N3 coverage is proven: after --apply and a restart, expect up to %d stuck alerts at once at the first stuck check (none while messaging is paused); health stays degraded (operations_stuck) until they are relayed.\n", notArrived, late, threshold, late)
+				} else {
+					fmt.Printf("%d not_arrived. N3 coverage is not proven (%s): they are reported unverified, with no alert, until it is.\n", notArrived, cov.Reason)
+				}
+			}
 			if !applyArrival {
 				fmt.Println("dry run: re-run with --apply to write these changes")
 			}
