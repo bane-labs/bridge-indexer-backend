@@ -46,6 +46,7 @@ type appRuntime struct {
 	server      *http.Server
 	blockCache  *blockcache.Cache
 	verify      *n3VerifyWorker
+	deadlines   *indexer.ExecutionDeadlineReader
 }
 
 func loadConfig(v *viper.Viper, logger *slog.Logger) (*config.Config, error) {
@@ -234,6 +235,12 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	}
 
 	verify := buildN3VerifyWorker(ctx, cfg, store, opStore, logger)
+	deadlines := &indexer.ExecutionDeadlineReader{Store: opStore, N3: n3Client.InvokeFunction, N3Contract: n3Message,
+		NeoX: func(ctx context.Context, to common.Address, data []byte) ([]byte, error) {
+			return neoxClient.CallContract(ctx, ethereum.CallMsg{To: &to, Data: data})
+		},
+		NeoXContract: common.HexToAddress(cfg.NeoXMessageBridge), Limit: executionDeadlineReadsPerRun,
+		RetryAfter: time.Hour, Logger: logger, Now: time.Now}
 	return &appRuntime{
 		store:       store,
 		opStore:     opStore,
@@ -246,6 +253,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		server:      server,
 		blockCache:  bc,
 		verify:      verify,
+		deadlines:   deadlines,
 	}, nil
 }
 
@@ -337,6 +345,30 @@ func bridgeContracts(cfg *config.Config) (n3Contracts []string, neoxContracts []
 	return n3Contracts, neoxContracts
 }
 
+// Each message's deadline is read once, so this bounds the RPC load, not
+// the backlog: existing executable messages are read within minutes.
+const (
+	executionDeadlineReadsPerRun = 20
+	executionDeadlineInterval    = time.Minute
+)
+
+// runExecutionDeadlines stores the recorded execution deadline of arrived
+// executable messages, a bounded batch per interval, until ctx ends.
+func runExecutionDeadlines(ctx context.Context, r *indexer.ExecutionDeadlineReader, logger *slog.Logger) {
+	for {
+		if n, err := r.RunOnce(ctx); err != nil {
+			logger.Error("Execution deadline reads failed", "error", err)
+		} else if n > 0 {
+			logger.Info("Stored execution deadlines", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(executionDeadlineInterval):
+		}
+	}
+}
+
 func effectiveStartBlock(startBlock, deployBlock uint64) uint64 {
 	if deployBlock > startBlock {
 		return deployBlock
@@ -363,6 +395,7 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 			logger.Error("NeoX indexer error", "error", err)
 		}
 	}()
+	go runExecutionDeadlines(ctx, rt.deadlines, logger)
 	go func() {
 		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
 		rt.operational.Run(ctx)
