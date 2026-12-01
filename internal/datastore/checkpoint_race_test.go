@@ -107,3 +107,35 @@ func TestN3CheckpointAppliesDeferredCompletionCommittedConcurrently(t *testing.T
 		t.Fatalf("deposit: %+v %v (attempts %d)", got, err, *attempts)
 	}
 }
+
+// The stuck detector classifies a pending message as not arrived, then its
+// N3 arrival completes it, then the detector marks it: the completion is
+// kept, nothing is marked (so nothing is alerted), and the status indexes
+// stay consistent. A message still pending is marked.
+func TestMarkStuckKeepsCompletionCommittedMeanwhile(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	if err := s.SaveNeoXLifecycleCheckpoint(&types.IndexerState{Chain: "neo_x", LastBlockHeight: 110},
+		[]*types.BridgeOperation{neoxMessage(4, types.AMBMessageTypeStoreOnly), neoxMessage(5, types.AMBMessageTypeStoreOnly)}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Classified as overdue while pending; the arrival is indexed meanwhile.
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 904}, nil, nil, []LifecycleObservation{n3Arrival(t, 4, 1, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := os.MarkStuck(types.BridgeTypeMessage, types.DirectionWithdrawal, 4); err != nil || marked {
+		t.Fatalf("completed record marked: %t %v", marked, err)
+	}
+	if op := legacy(t, os, 4); !completedAt(op, 4) {
+		t.Fatalf("completion overwritten: %+v", op)
+	}
+	if marked, err := os.MarkStuck(types.BridgeTypeMessage, types.DirectionWithdrawal, 5); err != nil || !marked {
+		t.Fatalf("pending record: %t %v", marked, err)
+	}
+	stuck, completed, pending, mt := types.StatusStuck, types.StatusCompleted, types.StatusPending, types.BridgeTypeMessage
+	for status, want := range map[*types.OperationStatus]int{&stuck: 1, &completed: 1, &pending: 0} {
+		if n, _ := os.CountOperations(OperationFilter{BridgeType: &mt, Status: status}); n != want {
+			t.Fatalf("%s index: %d, want %d", *status, n, want)
+		}
+	}
+}

@@ -173,7 +173,8 @@ func (s *Store) reconcileDeferredCompletion(op *types.BridgeOperation, writeOps 
 
 // checkpointReadHook, when set (tests only), runs inside a live checkpoint
 // transaction after its reads and before its writes, so a test can commit the
-// other chain's write at exactly that point.
+// other chain's write at exactly that point. Package-level: tests that set
+// it must not run in parallel.
 var checkpointReadHook func(chain string)
 
 // getter reads a stored value: Store.Get, or n3Read in a transaction, where
