@@ -255,7 +255,7 @@ What the deployed MessageBridge 1.0.0 contracts do:
 | Execution event | `Execution(nonce, (bool success, bytes returnData))`, emitted on every execution | `Execution(nonce, numberOfChunks, index, result)`, emitted on every execution. The typed result comes in one event; if its StdLib serialization is larger than `maxMessageSize`, the serialized result is split into chunks across events |
 | A failing target call | With `allowFailure`: executed, with `success = false` and the revert data. Without it: the transaction reverts, so there is no execution | The transaction faults: no execution, and the message stays executable until its deadline |
 | `storeResult` | Only decides whether the result is stored (`evmExecutionResults`) | Only decides whether the serialized result is stored |
-| Sending a result back | `sendResultMessage(nonce)`: anyone, paying the fee, only for a stored result. The body is `abi.encode(Result)` and the metadata carries `relatedMessageNonce` | `sendResultMessage(nonce, …)`: the same rules. The body is the serialized result and the metadata carries `initialMessageNonce` |
+| Sending a result back | `sendResultMessage(nonce)`: anyone, paying the fee, only for a stored message with a stored result. The body is `abi.encode(Result)` and the metadata carries `relatedMessageNonce` | `sendResultMessage(nonce, …)`: anyone, paying the fee, only for a stored result no larger than `maxMessageSize`, so a chunked result cannot be sent back under the same configuration. The body is the serialized result and the metadata carries `initialMessageNonce` |
 | Repeated sends | Allowed: there is no guard | Allowed: there is no guard |
 | On arrival of a result | `executableNonceToN3ResultNonce[related] = nonce` (the last one wins) | `resultEvmExecMap[initial] = nonce` (the last one wins) |
 
@@ -273,7 +273,7 @@ The recorded mainnet flow is in [docs/fixtures/message-results.json](fixtures/me
   - N3: `{chain: "neo_n3", result, chunks}`. `result` is the typed stack item in neo-go typed JSON (`ByteString` and `Buffer` values in base64; a void method gives `{"type":"Any"}`). With `chunks > 1`, `result` is reassembled from the chunks and deserialized.
   - Interpretation: none. The application's meaning is not guessed.
   - Unknown shape: an execution payload without the expected shape leaves the field absent and lists `message.execution_result` in `lifecycle.unknown`.
-- **`message.result_messages`:** for executable messages, including any message with execution evidence.
+- **`message.result_messages`:** for executable messages. It is also given when the type is not indexed but execution evidence exists, or a result message names the message.
   - `items`: every indexed result message whose metadata names this message, ordered by nonce. Each gives `direction` (the opposite one) and `nonce`, which together identify the result message; `found`, whether its operation record is stored; `metadata_source`; and its own relay status (`settlementStatus`, `settledAt`, `settlement_tx_hash`), with the same rules as an operation's `settlementStatus`.
   - `lookup: "complete"`: every result message sent from `searched_chain` (the chain that executed the message) up to block `searched_through` is listed, so an empty list means none was sent.
   - `lookup: "incomplete"`: `lookup_reason` explains why. Either the index population for existing records has not finished, or the coverage of `searched_chain` is not proven. The items found so far are still listed.
@@ -291,6 +291,7 @@ Store-only and result messages keep their lifecycle (final once relayed, `execut
   - It reads no chain and replays nothing.
   - A batch that races a live write to a record it read fails with a conflict and is retried, while the live write maintains the index itself.
 - **Requests:** a request reads only its own records, the index entries and records of its result messages, and the coverage. It never reads the chain.
+- **Downgrades:** the completion state cannot detect lifecycle records written by an older build, which does not maintain the index. After running an older build against the database, delete `msg_result_index:v1` so the population runs again.
 
 Not yet provided:
 

@@ -542,7 +542,6 @@ func (os *OperationStore) ListOperations(filter OperationFilter) ([]types.Bridge
 	return results, total, nil
 }
 
-// GetOperationsByNonce returns all operations across bridge types/directions for a nonce.
 // GetOperationsByIdentity reads the operations of one bridge type,
 // direction and nonce by key: one record, or every token pair of a token
 // nonce. Unlike GetOperationsByNonce it never scans other operations.
@@ -569,6 +568,7 @@ func (os *OperationStore) GetOperationsByIdentity(bt types.BridgeType, dir types
 	return out, err
 }
 
+// GetOperationsByNonce returns all operations across bridge types/directions for a nonce.
 func (os *OperationStore) GetOperationsByNonce(nonce uint64) ([]types.BridgeOperation, error) {
 	var out []types.BridgeOperation
 	err := os.store.ScanPrefix("op:", func(_ string, value []byte) error {
