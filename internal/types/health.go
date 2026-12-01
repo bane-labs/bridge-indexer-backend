@@ -117,8 +117,8 @@ type BridgeOperationalHealth struct {
 
 // RelayCounts is what the relayer still owes one direction, from lifecycle
 // evidence (arrival on the destination chain), not the legacy status.
-// Arrived operations are excluded from relay counts. Their execution or
-// claim outcome, including expiry, is shown in operation history.
+// Arrived operations are excluded from relay counts. See operation history
+// for recorded execution or claim outcomes.
 type RelayCounts struct {
 	// Requested on the source chain, not arrived yet, within the relay
 	// threshold (STUCK_THRESHOLD_*): in flight, no action.
