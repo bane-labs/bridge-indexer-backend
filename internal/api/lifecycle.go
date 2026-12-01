@@ -4,12 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math/big"
-	"strings"
 	"time"
-
-	"github.com/nspcc-dev/neo-go/pkg/util"
-	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
@@ -397,37 +392,18 @@ func derefString(s *string) string {
 // sender byte order is not, and is dropped below.
 func messageInfo(l *datastore.OperationLifecycle, dir types.Direction) *MessageInfo {
 	info := &MessageInfo{}
-	var raw, chain string
-	if l.MessageTypeEvidence != nil {
-		raw, chain, info.MetadataSource = payloadMetadata(l.MessageTypeEvidence.Payload), l.MessageTypeEvidence.Chain, "source"
-		if l.MessageType != nil {
-			t := *l.MessageType
-			info.Type = &t
-		}
+	if l.MessageTypeEvidence != nil && l.MessageType != nil {
+		t := *l.MessageType
+		info.Type = &t
 	}
-	if raw == "" && l.Settlement != nil {
-		if m := payloadMetadata(l.Settlement.Payload); m != "" {
-			raw, chain, info.MetadataSource = m, l.Settlement.Chain, "destination_store"
-		}
-	}
-	if raw == "" {
-		info.MetadataSource = ""
+	b, chain, source := datastore.MessageMetadataBytes(l)
+	if b == nil {
 		return info
 	}
-	b, err := hex.DecodeString(strings.TrimPrefix(raw, "0x"))
-	if err != nil {
-		return info
-	}
+	info.MetadataSource = source
 	info.MetadataHex = "0x" + hex.EncodeToString(b)
-	var md *MessageMetadata
-	var typ string
-	// Events carry metadata in their own chain's encoding: ABI on Neo X
-	// (MessageSend and Store alike), StdLib serialization on N3.
-	if chain == "neo_x" {
-		typ, md = decodeEVMMetadata(b)
-	} else {
-		typ, md = decodeN3Metadata(b)
-	}
+	typ, dmd := datastore.DecodeMessageMetadata(chain, b)
+	md := (*MessageMetadata)(dmd)
 	if md != nil && info.MetadataSource != "source" {
 		// Destination Store metadata was re-encoded off-chain by the relayer;
 		// the sender's byte order there is unverified.
@@ -444,99 +420,6 @@ func messageInfo(l *datastore.OperationLifecycle, dir types.Direction) *MessageI
 		info.Type = &typ
 	}
 	return info
-}
-
-func payloadMetadata(payload json.RawMessage) string {
-	var p struct {
-		Metadata string `json:"metadata"`
-		Store    *struct {
-			Metadata string `json:"metadata"`
-		} `json:"store"`
-	}
-	if json.Unmarshal(payload, &p) != nil {
-		return ""
-	}
-	if p.Metadata != "" {
-		return p.Metadata
-	}
-	if p.Store != nil {
-		return p.Store.Metadata
-	}
-	return ""
-}
-
-var messageTypes = []string{"execute", "store", "return"}
-
-// decodeEVMMetadata reads AMBTypes metadata: words type, timestamp, sender,
-// then storeResult (executable) or relatedMessageNonce (result).
-func decodeEVMMetadata(b []byte) (string, *MessageMetadata) {
-	if len(b) < 96 || len(b)%32 != 0 {
-		return "", nil
-	}
-	word := func(i int) *big.Int { return new(big.Int).SetBytes(b[32*i : 32*i+32]) }
-	t := word(0)
-	if !t.IsUint64() || t.Uint64() > 2 {
-		return "", nil
-	}
-	md := &MessageMetadata{Sender: "0x" + hex.EncodeToString(b[64+12:96])}
-	if ts := word(1); ts.IsUint64() {
-		v := ts.Uint64()
-		md.Timestamp = &v
-	}
-	typ := messageTypes[t.Uint64()]
-	if len(b) >= 128 {
-		switch typ {
-		case "execute":
-			v := word(3).Sign() != 0
-			md.StoreResult = &v
-		case "return":
-			v := word(3).String()
-			md.RelatedMessageNonce = &v
-		}
-	}
-	return typ, md
-}
-
-// decodeN3Metadata reads StdLib-serialized NeoMetadata: [type, timestamp,
-// sender, storeResult | initialMessageNonce].
-func decodeN3Metadata(b []byte) (string, *MessageMetadata) {
-	item, err := stackitem.Deserialize(b)
-	if err != nil {
-		return "", nil
-	}
-	arr, ok := item.Value().([]stackitem.Item)
-	if !ok || len(arr) < 3 {
-		return "", nil
-	}
-	t, err := arr[0].TryInteger()
-	if err != nil || !t.IsUint64() || t.Uint64() > 2 {
-		return "", nil
-	}
-	md := &MessageMetadata{}
-	if ts, err := arr[1].TryInteger(); err == nil && ts.IsUint64() {
-		v := ts.Uint64()
-		md.Timestamp = &v
-	}
-	if sb, err := arr[2].TryBytes(); err == nil && len(sb) == 20 {
-		if h, err := util.Uint160DecodeBytesBE(sb); err == nil {
-			md.Sender = h.StringLE()
-		}
-	}
-	typ := messageTypes[t.Uint64()]
-	if len(arr) >= 4 {
-		switch typ {
-		case "execute":
-			if v, err := arr[3].TryBool(); err == nil {
-				md.StoreResult = &v
-			}
-		case "return":
-			if v, err := arr[3].TryInteger(); err == nil {
-				s := v.String()
-				md.RelatedMessageNonce = &s
-			}
-		}
-	}
-	return typ, md
 }
 
 func (p *projector) projectAll(ops []types.BridgeOperation) ([]Operation, error) {
