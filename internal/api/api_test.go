@@ -266,7 +266,7 @@ func TestAmountFormatContract(t *testing.T) {
 		{BridgeType: types.BridgeTypeNative, Direction: types.DirectionWithdrawal, Nonce: 7, SourceChain: "neo_x", DestinationChain: "neo_n3",
 			SourceTxHash: "0xa", Amount: s("12340000000"), Timestamp: time.Unix(1, 0), Status: types.StatusPending},
 		{BridgeType: types.BridgeTypeToken, Direction: types.DirectionDeposit, Nonce: 7, SourceChain: "neo_n3", DestinationChain: "neo_x",
-			SourceTxHash: "0xb", TokenContract: s("ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5"), DestTokenContract: s("0xc28736dc83f4fd43d6fb832Fd93c3eE7bB26828f"),
+			SourceTxHash: "0xb", TokenContract: s("ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5"), DestTokenContract: s("c28736dc83f4fd43d6fb832fd93c3ee7bb26828f"),
 			Amount: s("5"), Timestamp: time.Unix(1, 0), Status: types.StatusPending},
 		{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 7, SourceChain: "neo_n3", DestinationChain: "neo_x",
 			SourceTxHash: "0xc", Timestamp: time.Unix(1, 0), Status: types.StatusPending},

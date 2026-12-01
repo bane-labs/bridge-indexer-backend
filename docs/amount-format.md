@@ -11,7 +11,7 @@ Operations (`GET /operations`, `GET /operations/{nonce}`) and directional instan
 
 ```json
 {"bridge_type": "native", "direction": "withdrawal", "amount": "12340000000", "amount_format": {"amount_decimals": 8}}
-{"bridge_type": "token", "direction": "deposit", "token_contract": "ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5", "dest_token_contract": "0xc28736dc83f4fd43d6fb832Fd93c3eE7bB26828f", "amount": "5", "amount_format": {"amount_decimals": 0, "display_precision": 0}}
+{"bridge_type": "token", "direction": "deposit", "token_contract": "ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5", "dest_token_contract": "c28736dc83f4fd43d6fb832fd93c3ee7bb26828f", "amount": "5", "amount_format": {"amount_decimals": 0, "display_precision": 0}}
 ```
 
 ## Event units
@@ -22,7 +22,7 @@ Mainnet state read on 2026-11-30 (token `decimals()`, N3 `getNativeBridge`/`getT
 
 | Bridge | N3 token (decimals, factor) | Neo X token (decimals, factor) | `amount_decimals` | `display_precision` |
 | --- | --- | --- | --- | --- |
-| GAS (native) | GAS `cf76e28bd0062c4a478ee35561011319f3cfa4d2` (8, 0) | native GAS (18, 10) | 8 | not configured |
+| GAS (native) | GAS `d2a4cff31913016155e38e474a2c06d08be276cf` (8, 0) | native GAS (18, 10) | 8 | not configured |
 | NEO | `ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5` (0, 0) | `0xc28736dc83f4fd43d6fb832Fd93c3eE7bB26828f` (18, 18) | 0 | 0 |
 | NDMEME | `57d1761945697a2257be76b756dcc9c19b512ff1` (8, 0) | `0xE816deE05cf6D0F2a57EB4C489241D8326B5d106` (18, 10) | 8 | not configured |
 
