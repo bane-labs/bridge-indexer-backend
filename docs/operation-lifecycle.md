@@ -45,8 +45,8 @@ application logs for every transaction, including indirect calls. Missing logs
 and malformed watched notifications stop the checkpoint. A committed token claim
 without a verified claimable pair is retained as an unresolved notification
 alongside the checkpoint; its lifecycle claim stays unknown until recovery.
-A received root replaces same-nonce synthetic
-destination state. No public API fields or alert and webhook rules change.
+A received root replaces synthetic
+destination state (at any nonce since #54). No public API fields or alert and webhook rules change.
 Historical recovery tooling exists; a verified production recovery and cutover
 remain prerequisites to the public projection and relay-stuck precedence.
 
@@ -383,7 +383,7 @@ The network is a property of the whole endpoint list, not of one connection. The
 | `recover claims --chain neo_x` | Reconciles silent token claims through the committed height H from contract state (see below). Safe to rerun; the result replaces the previous reconciliation. |
 | `recover status [--chain C] [--json]` | Opens the database read-only (only while neither the server nor `recover run` has it open) and prints start, target, committed height, live checkpoint, counts, gap blocks, unresolved claims, unverified (index-located) blocks and ranges, `contiguous`, `complete`, `handoff ready`, and the blocking reasons. |
 
-Each committed range writes, in one transaction: lifecycle observations (a conflict with stored evidence aborts the range); source operations whose record is absent (an existing record is never replaced); the legacy projection, which only moves a pending or stuck operation to completed using the same completing events as live indexing (Neo X deposit, claimable and claim events, and a message root update for its own nonce; N3 distribution, claim and execution), and lets a recovered operation take up a legacy deferred completion as live reconciliation does. A recovered operation with no destination evidence yet that is older than the configured stuck threshold (`STUCK_THRESHOLD_*`) is stored as legacy `stuck`: the stuck detector would otherwise move it there on its next pass and send one stale alert per historical operation. Younger ones stay `pending`. Neo X to N3 messages stay `pending`; live indexing marks one stuck and alerts only once its missing arrival is established on proven N3 coverage, so a recovered message that never arrived can still raise one late alert then. Its lifecycle stays unknown, and destination evidence found later completes it; directional states, which only rise, with a verified received root replacing same-nonce synthetic bookkeeping; the range's Neo X claim trace gaps (a traced block also resolves an earlier live gap for it) and the N3 claims still lacking a verified pair, which replace earlier unresolved records inside the range; and the watermark. Settlement is never written as execution, distribution or claim. The live checkpoint is never written. Every fact in a range must be on the replayed chain and inside the range.
+Each committed range writes, in one transaction: lifecycle observations (a conflict with stored evidence aborts the range); source operations whose record is absent (an existing record is never replaced); the legacy projection, which only moves a pending or stuck operation to completed using the same completing events as live indexing (Neo X deposit, claimable and claim events, and a message root update for its own nonce; N3 distribution, claim and execution, and the arrival of a Neo X to N3 store-only or result message), and lets a recovered operation take up a legacy deferred completion as live reconciliation does. A recovered operation with no destination evidence yet that is older than the configured stuck threshold (`STUCK_THRESHOLD_*`) is stored as legacy `stuck`: the stuck detector would otherwise move it there on its next pass and send one stale alert per historical operation. Younger ones stay `pending`. Neo X to N3 messages stay `pending`; live indexing marks one stuck and alerts only once its missing arrival is established on proven N3 coverage, so a recovered message that never arrived can still raise one late alert then. Its lifecycle stays unknown, and destination evidence found later completes it; directional states, which only rise, with a verified received root replacing synthetic destination bookkeeping at any nonce; the range's Neo X claim trace gaps (a traced block also resolves an earlier live gap for it) and the N3 claims still lacking a verified pair, which replace earlier unresolved records inside the range; and the watermark. Settlement is never written as execution, distribution or claim. The live checkpoint is never written. Every fact in a range must be on the replayed chain and inside the range.
 
 **Manifests created before event-only recovery.** A Neo X manifest begun with the earlier version requires the `transactions` and `claims` paths, and its paths and implementation descriptions cannot change in place (`begin` refuses changed bounds). `recover run` on such a manifest fails early unless `--claim-scan` is given, and continues it block by block. To switch to event-only recovery, start a new manifest on a fresh database copy. Production recovery has not been started, so no production manifest is affected.
 
@@ -540,6 +540,7 @@ These messages never execute. They are final once they arrive on N3, but their r
 - The `message|neo_x->neo_n3` destination state now rises only from an observed N3 arrival.
 - A verified arrival replaces a synthetic destination state stored by an older version, at any nonce.
 - `GET /sync/instances` never reports a synthetic destination as `synced`. It reports `unknown` (`MISSING_STATE`) with `dst_synthetic`.
+- Health follows the same rule. While the destination is synthetic (before the repair, or after `marked_synthetic`), `GET /health` reports a `sync_state_missing` issue (severity unknown), so the overall status is `unknown`, not `healthy`. `relay_delayed` cannot be assessed for that direction until the first verified arrival replaces the synthetic state.
 
 **Health:** `directions[].relay` and stuck alerts count these messages from their arrival evidence, exactly as for other operations (awaiting, overdue or unverified). The existing pause policy applies: on a direction confirmed paused, an overdue message raises no health issue and no alert. No query was added: the pending and stuck status indexes bound the candidates.
 
@@ -549,7 +550,11 @@ These messages never execute. They are final once they arrive on N3, but their r
 2. Run `bridge-indexer repair store-result-arrival`. This is a dry run and read-only. It prints each message to change and the destination state to change:
    - `arrived`: the record is completed from its stored N3 arrival evidence.
    - `not_arrived`: the record was completed at send, has no arrival evidence, and returns to `pending`.
-   - Destination state `verified_arrival`: replaced by the highest stored arrival. `marked_synthetic`: no arrival is stored, so it is marked synthetic.
+   - Destination state:
+     - `verified_arrival`: a synthetic state is replaced by the highest stored arrival.
+     - `behind_arrival`: a verified state below the highest stored arrival is raised to it. An older arrival can leave it there after replacing synthetic bookkeeping.
+     - `marked_synthetic`: no arrival is stored, so it is marked synthetic.
+   - Alert preview: how many `not_arrived` messages are older than the message stuck threshold, and whether N3 coverage is proven.
 
    Eligibility comes from the stored settlement evidence, never from the legacy status alone. The command reads only the message withdrawal records and their lifecycle evidence.
 3. Run `bridge-indexer repair store-result-arrival --apply`. It writes those records, their status indexes and the destination state in one transaction. Lifecycle evidence, roots, identities and the result-message index are not written. A second run reports nothing to repair.
@@ -557,6 +562,7 @@ These messages never execute. They are final once they arrive on N3, but their r
 
 **After the repair:**
 - A `not_arrived` message is counted from the next health check. It is `unverified` until N3 coverage is proven. On proven, current N3 coverage it is `overdue`, then marked stuck and alerted once, unless messaging is paused.
+- These alerts arrive in a burst: every such message older than `STUCK_THRESHOLD_MESSAGE` is alerted at the first stuck check. Health stays degraded (`operations_stuck`) until each one is relayed, which may never happen for an old message. The dry run's alert preview gives the upper bound.
 - If its arrival is in N3 history that has not been indexed yet, indexing that history completes it.
 
 No chain RPC, scan or replay is needed. To roll back, restore the backup.
