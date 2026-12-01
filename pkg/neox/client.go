@@ -203,6 +203,13 @@ func (c *Client) TransactionReceipt(ctx context.Context, hash common.Hash) (*typ
 	return retryEVM(c, ctx, func() (*types.Receipt, error) { return c.eth.TransactionReceipt(ctx, hash) })
 }
 
+// CallContract runs a read-only call at the latest block. One attempt, no
+// retry and no failover: a reverting call must not move indexing to
+// another endpoint.
+func (c *Client) CallContract(ctx context.Context, msg ethereum.CallMsg) ([]byte, error) {
+	return c.eth.CallContract(ctx, msg, nil)
+}
+
 func (c *Client) StorageAt(ctx context.Context, address common.Address, slot common.Hash, height *big.Int) ([]byte, error) {
 	return retryEVM(c, ctx, func() ([]byte, error) { return c.eth.StorageAt(ctx, address, slot, height) })
 }
