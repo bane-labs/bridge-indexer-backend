@@ -369,6 +369,30 @@ func runExecutionDeadlines(ctx context.Context, r *indexer.ExecutionDeadlineRead
 	}
 }
 
+// populateResultIndex indexes the result messages of message records stored
+// before the index existed, in bounded batches, until it is complete. It
+// reads only stored records and resumes from its cursor after a restart;
+// live indexing maintains the index itself.
+func populateResultIndex(ctx context.Context, opStore *datastore.OperationStore, logger *slog.Logger) {
+	const batch = 500
+	for ctx.Err() == nil {
+		st, err := opStore.PopulateResultIndex(batch, time.Now())
+		switch {
+		case err != nil:
+			logger.Error("Result message index population failed; retrying", "error", err)
+		case st.Complete:
+			logger.Info("Result message index complete", "records", st.Records)
+			return
+		default:
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
 func effectiveStartBlock(startBlock, deployBlock uint64) uint64 {
 	if deployBlock > startBlock {
 		return deployBlock
@@ -396,6 +420,7 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 		}
 	}()
 	go runExecutionDeadlines(ctx, rt.deadlines, logger)
+	go populateResultIndex(ctx, rt.opStore, logger)
 	go func() {
 		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
 		rt.operational.Run(ctx)
