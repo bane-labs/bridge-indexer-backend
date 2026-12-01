@@ -403,6 +403,7 @@ func (idx *N3Indexer) processBlockWithLifecycle(ctx context.Context, height uint
 			Chain:           chainN3,
 			LastBlockHeight: uint64(height),
 			LastBlockHash:   blk.Hash().StringLE(),
+			LastBlockTime:   time.UnixMilli(int64(blk.Timestamp)).UTC(),
 			IsSyncing:       true,
 			UpdatedAt:       time.Now(),
 		}
@@ -458,6 +459,7 @@ func (idx *N3Indexer) processBlockWithLifecycle(ctx context.Context, height uint
 		Chain:           chainN3,
 		LastBlockHeight: uint64(height),
 		LastBlockHash:   blk.Hash().StringLE(),
+		LastBlockTime:   time.UnixMilli(int64(blk.Timestamp)).UTC(),
 		IsSyncing:       true,
 		UpdatedAt:       time.Now(),
 	}

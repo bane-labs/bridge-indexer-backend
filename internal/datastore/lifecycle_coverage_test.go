@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"testing"
+	"time"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
 )
@@ -40,10 +41,15 @@ func TestDestinationCoverageNeedsHandoff(t *testing.T) {
 	if err := os.ExtendRecoveryTarget("neo_x", 150, "block-150"); err == nil {
 		t.Fatal("handed-off recovery extended")
 	}
-	if err := s.SaveIndexerState(&types.IndexerState{Chain: "neo_x", LastBlockHeight: 120}); err != nil {
+	if c, _ := os.DestinationCoverage("neo_x"); !c.Proven || c.ProvenThroughTime != nil {
+		t.Fatalf("checkpoint without a block time proves no time: %+v", c)
+	}
+	at := time.Date(2026, 11, 22, 9, 47, 43, 0, time.FixedZone("x", 3600))
+	if err := s.SaveIndexerState(&types.IndexerState{Chain: "neo_x", LastBlockHeight: 120, LastBlockTime: at}); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := os.DestinationCoverage("neo_x"); !c.Proven || c.ProvenThrough != 120 {
+	if c, _ := os.DestinationCoverage("neo_x"); !c.Proven || c.ProvenThrough != 120 || c.ProvenThroughTime == nil ||
+		!c.ProvenThroughTime.Equal(at) || c.ProvenThroughTime.Location() != time.UTC {
 		t.Fatalf("live continuation: %+v", c)
 	}
 	if c, _ := os.DestinationCoverage("neo_n3"); c.Proven {

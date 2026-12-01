@@ -387,14 +387,17 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 	}
 
 	lastBlockHash := ""
+	var lastBlockTime time.Time
 	if toHeader, ok := headerCache[to]; ok {
 		lastBlockHash = toHeader.Hash().Hex()
+		lastBlockTime = time.Unix(int64(toHeader.Time), 0).UTC()
 	}
 
 	newState := &types.IndexerState{
 		Chain:           chainNeoX,
 		LastBlockHeight: to,
 		LastBlockHash:   lastBlockHash,
+		LastBlockTime:   lastBlockTime,
 		IsSyncing:       true,
 		UpdatedAt:       time.Now(),
 	}
