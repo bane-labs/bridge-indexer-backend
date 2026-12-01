@@ -12,6 +12,7 @@ type SourceProvenanceRepair struct {
 	// marked_unavailable: no usable source operation, kept as synthetic
 	// bookkeeping with block, transaction and time unavailable.
 	Action  string `json:"action"`
+	Reason  string `json:"reason,omitempty"`
 	Applied bool   `json:"applied"`
 }
 
@@ -44,7 +45,12 @@ func (bs *BridgeStateStore) RepairMessageDepositSourceProvenance(apply bool) (*S
 		return nil, nil // already marked unavailable
 	default:
 		r.After = types.ChainState{Synthetic: true, Nonce: cs.Nonce, Root: cs.Root, IndexedAt: cs.IndexedAt}
-		r.Action = "marked_unavailable"
+		r.Action, r.Reason = "marked_unavailable", "no N3 source operation stored at this nonce"
+		if err == nil && op.SourceTxHash != "" && (op.Root == nil || *op.Root == "") {
+			// As live indexing does, a rootless request does not replace a
+			// rooted state: its root would be lost.
+			r.Reason = "the stored N3 source operation at this nonce has no root"
+		}
 	}
 	if apply {
 		if err := bs.store.Set(bridgeSrcPrefix+id, &r.After); err != nil {

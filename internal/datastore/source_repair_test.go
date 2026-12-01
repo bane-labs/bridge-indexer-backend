@@ -40,6 +40,20 @@ func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 		t.Fatalf("idempotent: %+v %v", r, err)
 	}
 
+	// A stored source operation without a root does not replace a rooted
+	// state (as in live indexing): marked unavailable, with the reason.
+	s4, bs4, opStore4 := newProvenanceStores(t)
+	legacyMirror(t, s4, 15, "aa")
+	rootless := messageSend(15, 2400, "0xsend", n3SendTime, "")
+	rootless.Root = nil
+	if err := opStore4.SaveOperation(rootless); err != nil {
+		t.Fatal(err)
+	}
+	r, err = bs4.RepairMessageDepositSourceProvenance(false)
+	if err != nil || r.Action != "marked_unavailable" || r.Reason != "the stored N3 source operation at this nonce has no root" {
+		t.Fatalf("rootless operation: %+v %v", r, err)
+	}
+
 	// An observed source at block 0 (a valid height) is left alone.
 	s3, bs3, _ := newProvenanceStores(t)
 	if err := s3.Set(bridgeSrcPrefix+messageDeposit, BuildSourceChainState(messageSend(15, 0, "0xgenesis", n3SendTime, "aa"))); err != nil {

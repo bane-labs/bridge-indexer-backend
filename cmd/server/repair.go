@@ -33,6 +33,9 @@ process. No chain RPC, scan or recovery is run.`,
 			if err != nil {
 				return err
 			}
+			if _, err := os.Stat(cfg.DBPath); err != nil {
+				return fmt.Errorf("DB_PATH %s: %w", cfg.DBPath, err) // never create an empty database
+			}
 			open := openStoreReadOnly
 			if apply {
 				open = openStore

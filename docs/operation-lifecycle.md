@@ -342,7 +342,7 @@ Before this fix, a Neo X `NeoToEvmRootUpdate` processed before the N3 `MessageSe
 To restore the actual provenance of an affected stored state:
 
 1. Stop the server and back up the database (Badger allows one process).
-2. `bridge-indexer repair message-source-provenance` (dry run, read-only) prints the stored state and the planned one: `restored` from the stored N3 source operation at the same nonce (its N3 block, transaction and block time), or `marked_unavailable` (synthetic, root kept) when no such operation is stored. Nothing to repair is reported as such.
+2. `bridge-indexer repair message-source-provenance` (dry run, read-only) prints the stored state and the planned one: `restored` from the stored N3 source operation at the same nonce (its N3 block, transaction and block time), or `marked_unavailable` (synthetic, root kept) when no such operation is stored, or when it has no root (as in live indexing, a rootless request does not replace a rooted state); `reason` says which. Nothing to repair is reported as such. The command refuses a `DB_PATH` that does not exist.
 3. `bridge-indexer repair message-source-provenance --apply` writes only that one source state. The destination state, operations and lifecycle evidence are untouched. Restart the server.
 
 No chain RPC, scan or recovery is needed. Skipping the repair is safe: the API already reports the provenance as unavailable, and the next N3 message raises the source state with its own evidence. Rollback: restore the backup.
