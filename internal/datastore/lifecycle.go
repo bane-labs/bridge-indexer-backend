@@ -270,6 +270,8 @@ func (os *OperationStore) ApplyLifecycleObservations(observations []LifecycleObs
 
 func writeLifecycleObservations(txn *badger.Txn, observations []LifecycleObservation) error {
 	changed := make(map[string]*OperationLifecycle)
+	ids := make(map[string]OperationIdentity)
+	relations := make(map[string]*ResultRelation) // result message relation before this write
 	for _, o := range observations {
 		key, err := o.Identity.key()
 		if err != nil {
@@ -287,7 +289,7 @@ func writeLifecycleObservations(txn *badger.Txn, observations []LifecycleObserva
 					return err
 				}
 			}
-			changed[key] = l
+			changed[key], ids[key], relations[key] = l, o.Identity, ResultRelationOf(o.Identity, l)
 		}
 		if err := applyObservation(l, o); err != nil {
 			return fmt.Errorf("%s: %w", key, err)
@@ -299,6 +301,9 @@ func writeLifecycleObservations(txn *badger.Txn, observations []LifecycleObserva
 			return err
 		}
 		if err := txn.Set([]byte(key), data); err != nil {
+			return err
+		}
+		if err := updateResultIndex(txn, ids[key], relations[key], ResultRelationOf(ids[key], l)); err != nil {
 			return err
 		}
 	}

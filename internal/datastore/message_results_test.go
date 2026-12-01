@@ -1,0 +1,201 @@
+package datastore
+
+// Synthetic records: metadata bytes are built here in each chain's encoding.
+// Recorded mainnet result messages are replayed through the live decoders in
+// internal/indexer/message_results_test.go.
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
+
+	"github.com/bane-labs/bridge-indexer-backend/internal/types"
+)
+
+func evmWord(v uint64) []byte { return new(big.Int).SetUint64(v).FillBytes(make([]byte, 32)) }
+
+// evmResultMetadata is AMBTypes.MetadataResult: type 2, timestamp, sender, related nonce.
+func evmResultMetadata(related uint64) string {
+	b := append(append(append(evmWord(2), evmWord(1_700_000_000)...), evmWord(0xaa)...), evmWord(related)...)
+	return fmt.Sprintf("0x%x", b)
+}
+
+// n3ResultMetadata is NeoMetadataResult: [2, timestamp, sender, initialMessageNonce].
+func n3ResultMetadata(t *testing.T, related uint64) string {
+	b, err := stackitem.Serialize(stackitem.NewArray([]stackitem.Item{stackitem.Make(2), stackitem.Make(1_700_000_000_000),
+		stackitem.NewByteArray(make([]byte, 20)), stackitem.Make(int64(related))}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", b)
+}
+
+func msgID(dir types.Direction, nonce uint64) OperationIdentity {
+	return OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: dir, Nonce: nonce}
+}
+
+// sentResult records the source MessageSend of a result message.
+func sentResult(t *testing.T, os *OperationStore, id OperationIdentity, metadata string) {
+	t.Helper()
+	chain := "neo_n3"
+	if id.Direction == types.DirectionWithdrawal {
+		chain = "neo_x"
+	}
+	e := lifecycleEvidence(chain, fmt.Sprintf("send-%d", id.Nonce), id.Nonce)
+	e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, metadata))
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{id, FactMessageType, e, "return"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func resultNonces(t *testing.T, os *OperationStore, original OperationIdentity) []string {
+	t.Helper()
+	refs, err := os.ListResultMessages(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, r := range refs {
+		out = append(out, fmt.Sprintf("%s:%d:%s", r.Identity.Direction, r.Identity.Nonce, r.MetadataSource))
+	}
+	return out
+}
+
+// A result message links to the original in the opposite direction, never
+// to an unrelated message with the same nonce; every result message of an
+// original is listed, in nonce order.
+func TestResultIndexLinksOppositeDirection(t *testing.T) {
+	os := NewOperationStore(newTestStore(t), nil)
+	w, d := types.DirectionWithdrawal, types.DirectionDeposit
+	sentResult(t, os, msgID(w, 9), evmResultMetadata(5))   // Neo X -> N3, answers N3 -> Neo X 5
+	sentResult(t, os, msgID(w, 10), evmResultMetadata(5))  // sent again: allowed by the contract
+	sentResult(t, os, msgID(d, 7), n3ResultMetadata(t, 5)) // N3 -> Neo X, answers Neo X -> N3 5
+	if got := resultNonces(t, os, msgID(d, 5)); !slices.Equal(got, []string{"withdrawal:9:source", "withdrawal:10:source"}) {
+		t.Fatalf("deposit 5: %v", got)
+	}
+	if got := resultNonces(t, os, msgID(w, 5)); !slices.Equal(got, []string{"deposit:7:source"}) {
+		t.Fatalf("withdrawal 5: %v", got)
+	}
+	for _, unrelated := range []OperationIdentity{msgID(d, 9), msgID(w, 7), msgID(d, 50), msgID(w, 1)} {
+		if got := resultNonces(t, os, unrelated); len(got) != 0 {
+			t.Fatalf("%+v: %v", unrelated, got)
+		}
+	}
+	if _, err := os.ListResultMessages(OperationIdentity{BridgeType: types.BridgeTypeNative, Direction: d, Nonce: 5}); err == nil {
+		t.Fatal("asset operation has no result messages")
+	}
+	// Executable and store-only messages name no original.
+	exec := lifecycleEvidence("neo_x", "send-11", 11)
+	exec.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":"0x%x"}`, append(append(append(evmWord(0), evmWord(1)...), evmWord(0xaa)...), evmWord(1)...)))
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{msgID(w, 11), FactMessageType, exec, "execute"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resultNonces(t, os, msgID(d, 1)); len(got) != 0 {
+		t.Fatalf("executable message linked: %v", got)
+	}
+}
+
+// Without source evidence the relayer-encoded Store metadata names the
+// original; source evidence replaces it, and a changed relation moves the
+// index entry.
+func TestResultIndexFollowsMetadataSource(t *testing.T) {
+	os := NewOperationStore(newTestStore(t), nil)
+	id := msgID(types.DirectionDeposit, 3) // N3 -> Neo X result; Neo X Store metadata is ABI
+	store := lifecycleEvidence("neo_x", "store-3", 30)
+	store.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(8)))
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{id, FactSettlement, store, ""}}); err != nil {
+		t.Fatal(err)
+	}
+	original := msgID(types.DirectionWithdrawal, 8)
+	if got := resultNonces(t, os, original); !slices.Equal(got, []string{"deposit:3:destination_store"}) {
+		t.Fatalf("store metadata: %v", got)
+	}
+	sentResult(t, os, id, n3ResultMetadata(t, 9))
+	if got := resultNonces(t, os, original); len(got) != 0 {
+		t.Fatalf("stale entry kept: %v", got)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 9)); !slices.Equal(got, []string{"deposit:3:source"}) {
+		t.Fatalf("source metadata: %v", got)
+	}
+	l, _ := os.GetLifecycle(id)
+	if rel := ResultRelationOf(id, l); rel == nil || rel.Original != msgID(types.DirectionWithdrawal, 9) || rel.MetadataSource != "source" {
+		t.Fatalf("relation: %+v", rel)
+	}
+}
+
+// Records stored before the index existed are indexed from the stored data
+// alone, in bounded batches that resume from a persisted cursor.
+func TestPopulateResultIndexResumes(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	// Records written as an older version stored them: no index entries.
+	for nonce, md := range map[uint64]string{4: evmResultMetadata(4), 6: evmResultMetadata(2), 12: evmResultMetadata(2)} {
+		e := lifecycleEvidence("neo_x", fmt.Sprintf("send-%d", nonce), nonce)
+		e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, md))
+		typ := "return"
+		if err := s.Set(fmt.Sprintf("lifecycle:v1:message:withdrawal:%d", nonce), OperationLifecycle{MessageType: &typ, MessageTypeEvidence: &e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Set("lifecycle:v1:native:deposit:4", OperationLifecycle{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); len(got) != 0 {
+		t.Fatalf("indexed before population: %v", got)
+	}
+	if st, _ := os.GetResultIndexState(); st.Complete {
+		t.Fatal("complete before population")
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	st, err := os.PopulateResultIndex(2, now)
+	if err != nil || st.Complete || st.Records != 2 || st.Next != "lifecycle:v1:message:withdrawal:4" { // key order: 12, 4, 6
+		t.Fatalf("first batch: %+v %v", st, err)
+	}
+	// A restart resumes from the stored cursor.
+	os = NewOperationStore(s, nil)
+	if st, err = os.PopulateResultIndex(2, now); err != nil || !st.Complete || st.Records != 3 || !st.CompletedAt.Equal(now) {
+		t.Fatalf("second batch: %+v %v", st, err)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); !slices.Equal(got, []string{"withdrawal:6:source", "withdrawal:12:source"}) {
+		t.Fatalf("populated: %v", got)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 4)); !slices.Equal(got, []string{"withdrawal:4:source"}) {
+		t.Fatalf("populated: %v", got)
+	}
+	if again, err := os.PopulateResultIndex(2, now.Add(time.Hour)); err != nil || again.Records != 3 || !again.CompletedAt.Equal(now) {
+		t.Fatalf("complete population changed: %+v %v", again, err)
+	}
+	// Live writes keep maintaining it afterwards.
+	sentResult(t, os, msgID(types.DirectionWithdrawal, 13), evmResultMetadata(2))
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); len(got) != 3 {
+		t.Fatalf("live after population: %v", got)
+	}
+}
+
+// An empty store completes at once.
+func TestPopulateResultIndexEmpty(t *testing.T) {
+	os := NewOperationStore(newTestStore(t), nil)
+	if st, err := os.PopulateResultIndex(10, time.Now()); err != nil || !st.Complete || st.Records != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
+// Recovery commits maintain the index in the range's transaction, like live
+// indexing: a recovered result message is linked without the population.
+func TestRecoveryMaintainsResultIndex(t *testing.T) {
+	os := NewOperationStore(newTestStore(t), nil)
+	if err := os.BeginRecovery(recoveryManifest("neo_x", 0, 99)); err != nil {
+		t.Fatal(err)
+	}
+	e := lifecycleEvidence("neo_x", "send-4", 40)
+	e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(4)))
+	mustCommit(t, os, recoveryRange("neo_x", 0, 99), RecoveryBatch{Observations: []LifecycleObservation{{msgID(types.DirectionWithdrawal, 4), FactMessageType, e, "return"}}})
+	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 4)); !slices.Equal(got, []string{"withdrawal:4:source"}) {
+		t.Fatalf("recovered: %v", got)
+	}
+}
