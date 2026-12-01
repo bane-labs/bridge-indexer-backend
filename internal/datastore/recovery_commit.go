@@ -130,80 +130,9 @@ func (os *OperationStore) CommitRecoveryRange(r RecoveryRange, b RecoveryBatch) 
 			return errors.New("manifest requires traces but the range has claim trace gaps")
 		}
 
-		if err := writeLifecycleObservations(txn, b.Observations); err != nil {
+		inserted, err := applyRecoveredBatch(txn, r, b, &result)
+		if err != nil {
 			return err
-		}
-		ops := append([]*types.BridgeOperation(nil), b.Operations...)
-		sort.SliceStable(ops, func(i, j int) bool { return ops[i].Nonce < ops[j].Nonce })
-		var inserted []*types.BridgeOperation
-		for _, op := range ops {
-			ok, err := insertRecoveredOperation(txn, op)
-			if err != nil {
-				return err
-			}
-			if ok {
-				inserted = append(inserted, op)
-			}
-		}
-		for _, o := range b.Observations {
-			if completesLegacy(o) {
-				done, err := legacyCompleteFrom(txn, o)
-				if err != nil {
-					return err
-				}
-				if done {
-					result.LegacyCompleted++
-				}
-			}
-		}
-		for _, o := range b.LegacyCompletions {
-			done, err := legacyCompleteFrom(txn, o)
-			if err != nil {
-				return err
-			}
-			if done {
-				result.LegacyCompleted++
-			}
-		}
-		for _, op := range inserted {
-			done, err := completeInsertedFromLifecycle(txn, op)
-			if err != nil {
-				return err
-			}
-			if done {
-				result.LegacyCompleted++
-			} else if marked, err := markRecoveredWithoutDestination(txn, op, b.StaleBefore); err != nil {
-				return err
-			} else if marked {
-				result.WithoutDestination++
-			}
-			if err := raiseSourceState(txn, op); err != nil {
-				return err
-			}
-		}
-		if err := raiseReceivedStates(txn, b.Observations); err != nil {
-			return err
-		}
-		for _, o := range b.Observations {
-			if o.Fact == FactClaim && o.Evidence.Chain == "neo_n3" && o.Evidence.Kind == "notification" {
-				// A claim now paired with verified claimable evidence is no
-				// longer an unresolved live gap.
-				if err := txn.Delete([]byte(unresolvedN3TokenClaimPrefix + o.Evidence.TxHash + ":" + o.Evidence.Position)); err != nil {
-					return err
-				}
-			}
-		}
-		if r.Chain == "neo_n3" {
-			replace := replaceUnresolvedN3TokenClaims
-			if r.LocatedBy != "" {
-				// Unlisted blocks were never fetched: keep their records, only add.
-				replace = func(txn *badger.Txn, _, _ uint64, claims []UnresolvedN3TokenClaim) error {
-					return writeUnresolvedN3TokenClaims(txn, claims)
-				}
-			}
-			if err := replace(txn, r.From, r.To, b.UnresolvedClaims); err != nil {
-				return err
-			}
 		}
 		if r.Chain == "neo_x" {
 			if err := replaceNeoXClaimTraceGaps(txn, r.From, r.To, b.TraceGaps); err != nil {
@@ -232,6 +161,88 @@ func (os *OperationStore) CommitRecoveryRange(r RecoveryRange, b RecoveryBatch) 
 		return nil, err
 	}
 	return &result, nil
+}
+
+// applyRecoveredBatch writes a replayed range's evidence (everything
+// CommitRecoveryRange writes except Neo X trace gaps and the watermark) and
+// returns the source operations it inserted.
+func applyRecoveredBatch(txn *badger.Txn, r RecoveryRange, b RecoveryBatch, result *RecoveryCommitResult) ([]*types.BridgeOperation, error) {
+	if err := writeLifecycleObservations(txn, b.Observations); err != nil {
+		return nil, err
+	}
+	ops := append([]*types.BridgeOperation(nil), b.Operations...)
+	sort.SliceStable(ops, func(i, j int) bool { return ops[i].Nonce < ops[j].Nonce })
+	var inserted []*types.BridgeOperation
+	for _, op := range ops {
+		ok, err := insertRecoveredOperation(txn, op)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			inserted = append(inserted, op)
+		}
+	}
+	for _, o := range b.Observations {
+		if completesLegacy(o) {
+			done, err := legacyCompleteFrom(txn, o)
+			if err != nil {
+				return nil, err
+			}
+			if done {
+				result.LegacyCompleted++
+			}
+		}
+	}
+	for _, o := range b.LegacyCompletions {
+		done, err := legacyCompleteFrom(txn, o)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			result.LegacyCompleted++
+		}
+	}
+	for _, op := range inserted {
+		done, err := completeInsertedFromLifecycle(txn, op)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			result.LegacyCompleted++
+		} else if marked, err := markRecoveredWithoutDestination(txn, op, b.StaleBefore); err != nil {
+			return nil, err
+		} else if marked {
+			result.WithoutDestination++
+		}
+		if err := raiseSourceState(txn, op); err != nil {
+			return nil, err
+		}
+	}
+	if err := raiseReceivedStates(txn, b.Observations); err != nil {
+		return nil, err
+	}
+	for _, o := range b.Observations {
+		if o.Fact == FactClaim && o.Evidence.Chain == "neo_n3" && o.Evidence.Kind == "notification" {
+			// A claim now paired with verified claimable evidence is no
+			// longer an unresolved live gap.
+			if err := txn.Delete([]byte(unresolvedN3TokenClaimPrefix + o.Evidence.TxHash + ":" + o.Evidence.Position)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if r.Chain == "neo_n3" {
+		replace := replaceUnresolvedN3TokenClaims
+		if r.LocatedBy != "" {
+			// Unlisted blocks were never fetched: keep their records, only add.
+			replace = func(txn *badger.Txn, _, _ uint64, claims []UnresolvedN3TokenClaim) error {
+				return writeUnresolvedN3TokenClaims(txn, claims)
+			}
+		}
+		if err := replace(txn, r.From, r.To, b.UnresolvedClaims); err != nil {
+			return nil, err
+		}
+	}
+	return inserted, nil
 }
 
 // validateRecoveryBatch keeps every fact inside the committed range and on
