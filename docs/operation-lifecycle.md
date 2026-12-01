@@ -339,25 +339,26 @@ Native claims and message executions emit logs, so event-only ranges cover them.
 
 An N3 recovery that located blocks through the event-filter plugin leaves `unverified_ranges`: their positive evidence is verified, but the plugin cannot prove that no block was missed. Rescanning every located block would take days (see *Cost* below). Instead, verification reconciles the stored evidence against the N3 bridge contracts' own state, then resolves only the gaps it finds, from original block data.
 
-**What it checks.** Each round reads, between two equal chain heights from one node, the contract state at one block L (the *anchor*, recorded with its hash and the watched contracts). It waits until live indexing has reached L, then compares the database with that state. Each directional instance is checked separately, and a token by its exact N3 token and pair.
+**What it checks.** Each round reads contract state from one node between chain heights L and L⁺, and records L's hash and the watched contracts as the *anchor*. Bridge nonces only grow, claimables are only deleted, and executions are only set. So what the reads see holds at L, and its evidence lies at or below L⁺, however long the reads take. The worker waits until live indexing has reached L⁺, then compares the database with that state. Each directional instance is checked separately, and a token by its exact N3 token and pair.
 
 | Check | Contract state | Proves through L |
 | --- | --- | --- |
 | N3 source requests | `nativeDepositNonce`, `tokenDepositNonce(token)`, `neoToEvmNonce` | One stored request for every nonce 1..n, and the payload of every N3 message request. |
-| Neo X to N3 relays | `nativeWithdrawalNonce`, `tokenWithdrawalNonce(token)`, `evmToNeoNonce` | Settlement for every nonce 1..n. Each settled asset withdrawal also has its distribution or claimable (emitted in the same relay transaction), and each message its Store metadata. Nonces above n were not settled by L. |
+| Neo X to N3 relays | `nativeWithdrawalNonce`, `tokenWithdrawalNonce(token)`, `evmToNeoNonce` | Settlement for every nonce 1..n. Each settled asset withdrawal also has its distribution or claimable (emitted in the same relay transaction), and each message its Store metadata. Nonces above n were not settled by L. A stored nonce above n at a block at or below L contradicts the contract and blocks the conclusion. |
 | Claims | Bridge storage of open claimables (`findstorage`, prefix `0x0b` native, `0x1b`‖token) | A claimable still in storage is unclaimed. One gone from storage must have claim evidence. Claims are sparse and arrive in any order, so nonce continuity alone says nothing about them. |
 | Executions | MessageBridge `getExecutableState(nonce)` | An executable message not marked executed has no execution. One marked executed must have execution evidence. |
-| Unresolved N3 claims | none | Each claim recorded without a verified claimable pair is refetched from its block once its pair may be stored. Any left blocks the conclusion. |
+| Unresolved N3 claims | none | Each claim recorded without a verified claimable pair is refetched from its block. It gets up to 3 attempts, and another 3 each time scans or candidates add evidence elsewhere (its pair may be among it). Any left blocks the conclusion. |
 
-Claim and execution state is read at a block L' ≥ L, and is compared only once live indexing has reached L'.
+Claim and execution state is read the same way, between L' ≥ L and L'⁺, and is compared once live indexing has reached L'⁺. A claim stored for a block after L' does not contradict a claimable still in storage.
 
-**Gaps.** A missing nonce lies between the blocks of its nearest stored neighbours in the same sequence. At the ends of the sequence, the brackets are the contract's deployment block and L. A stored operation whose block lacks facts is a one-block gap. A missing claim lies between its claimable and L'; a missing execution between its settlement and L'.
+**Gaps.** A missing nonce lies between the blocks of its nearest stored neighbours in the same sequence. At the ends of the sequence, the brackets are the contract's deployment block and L⁺. A stored operation whose block lacks facts is a one-block gap. A missing claim lies between its claimable and L'⁺; a missing execution between its settlement and L'⁺. A gap is identified by what it misses and where its bracket starts. Its first end stays valid, so later rounds keep its bracket, candidate attempt and scan cursor while the chain head moves.
 
 Gaps are worked smallest bracket first:
-1. The event filter nominates candidate blocks, which are fetched and decoded from `getblock`/`getapplicationlog`. Their evidence is added, but this proves nothing about the blocks it did not list.
-2. Otherwise the bracket is scanned block by block with the live decoders, within `N3_VERIFY_SCAN_BUDGET_BLOCKS`. Batches are committed one by one. A fully scanned interval is removed from `unverified_ranges` in the same transaction.
+1. One-block gaps are refetched. They are counted as `refetched_blocks`, outside the budget.
+2. For other gaps, the event filter nominates candidate blocks once. These are fetched and decoded from `getblock`/`getapplicationlog`. Their evidence is added, but this proves nothing about the blocks the filter did not list.
+3. If the gap is still open, its bracket is scanned block by block with the live decoders, for as much of the remaining `N3_VERIFY_SCAN_BUDGET_BLOCKS` as it needs. Batches are committed one by one. Every committed batch is removed from `unverified_ranges` in the same transaction. The scan stops once the missing facts are stored. A token nonce is scanned to the end of its bracket, because its pair is unknown.
 
-A gap still missing after its bracket was scanned in full is `not_found`. A gap beyond the budget is `over_budget`.
+A gap still missing after its bracket was scanned in full is `not_found`. A gap whose scan ran out of budget is `over_budget` and keeps its cursor.
 
 **Conclusion.** Unverified ranges are cleared only when, in one round:
 - every sequence is complete and consistent (one token pair per N3 token, no stored nonce the contract contradicts);
@@ -403,7 +404,7 @@ The ranges then move to `reconciled_ranges`, and `reconciliation` records the an
    ```
    Logs show the same steps (`N3 verification`). The remaining cost is the sum of `to - from + 1` over the `over_budget` gaps, divided by `blocks_per_second`.
 4. **Start a longer run** (a separate decision after reading the estimate). Raise `N3_VERIFY_SCAN_BUDGET_BLOCKS` to cover the gaps you accept, and restart. The budget counts all blocks scanned so far.
-5. **Stop or resume.** Set `N3_VERIFY_ENABLED=false` and restart, or simply stop the server. Committed batches and gap cursors are kept. Re-enabling resumes at the next unscanned block of each gap.
+5. **Stop or resume.** Set `N3_VERIFY_ENABLED=false` and restart, or simply stop the server. Committed batches, gap cursors and the candidate attempts are kept. Re-enabling resumes each gap at its next unscanned block.
 6. **Completion.** `phase` is `complete`, `recovery.manifest.unverified_ranges` is empty, `recovery.manifest.reconciliation` is set, and `recovery.handoff_ready` is true. Set `N3_VERIFY_ENABLED=false` and restart.
 7. **Handoff** (publishes N3 negative conclusions). Stop the server, back up the database, then:
    ```sh
@@ -420,7 +421,9 @@ The ranges then move to `reconciled_ranges`, and `reconciliation` records the an
 **Limitations.**
 - A gap the plugin misses and the budget cannot cover stays open, and the ranges stay unverified.
 - A trailing gap of a rarely used token, or a missing claim on an old claimable, can have a bracket of millions of blocks. If the node serves historical state (`invokefunctionhistoric`, or `findstates` with full state), a bisection over the contract nonce could narrow such brackets to single blocks. That is not implemented.
-- The worker stops when it is `blocked`. Raise the budget or enable the plugin, then restart it.
+- The worker stops when it is `blocked` (`message` lists the open gaps and incomplete sequences). Raise the budget or enable the plugin, then restart it.
+- It stops as `failed`, without retrying, when retrying cannot help: another chain, contracts that differ from the manifest, or decoded evidence that conflicts with stored evidence. Other errors, such as RPC failures, are retried with backoff from 1 to 30 minutes.
+- The contract source available covers the current (3.0.0) storage layout. If open claimables from the 2.0.0 era were kept under another prefix, they look claimed. They then block the run as missing claims, never as a wrong conclusion. Compare the preflight nonces with the stored maximums before a long run.
 
 ### Repairing mirrored message source provenance
 
