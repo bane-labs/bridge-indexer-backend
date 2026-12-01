@@ -291,7 +291,7 @@ Store-only and result messages keep their lifecycle (final once relayed, `execut
   - It reads no chain and replays nothing.
   - A batch that races a live write to a record it read fails with a conflict and is retried, while the live write maintains the index itself.
 - **Requests:** a request reads only its own records, the index entries and records of its result messages, and the coverage. It never reads the chain.
-- **Downgrades:** the completion state cannot detect lifecycle records written by an older build, which does not maintain the index. After running an older build against the database, delete `msg_result_index:v1` so the population runs again.
+- **Downgrades:** the completion state cannot detect lifecycle records written by an older build, which does not maintain the index. After running an older build against the database, delete the `msg_result:v1:` entries and `msg_result_index:v1`, so the population rebuilds the index from the stored records. Deleting only the state would keep any entry that has become stale.
 
 Not yet provided:
 
