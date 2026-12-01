@@ -276,6 +276,10 @@ func BuildDestChainState(nonce, destBlock uint64, destTxHash string, completionT
 	}
 }
 
+// messageNeoXWithdrawalCompletedNeedsSourceState matches a Neo X to N3
+// store-only or result message in legacy completed. Versions before #54
+// completed them at send and raised a synthetic destination state from the
+// source transaction; markSyntheticDestination recognises those states.
 func messageNeoXWithdrawalCompletedNeedsSourceState(op *types.BridgeOperation) bool {
 	if op.BridgeType != types.BridgeTypeMessage || op.Direction != types.DirectionWithdrawal {
 		return false
@@ -287,17 +291,14 @@ func messageNeoXWithdrawalCompletedNeedsSourceState(op *types.BridgeOperation) b
 }
 
 // BuildSourceStateWriteOps builds WriteOps for atomically updating source-side bridge state
-// for a set of pending operations. Only writes to bridge_src keys, never touching bridge_dst.
-// Completed NeoX MessageSend ops that are STORE_ONLY or RESULT also update source state
-// (they never become pending; source nonce still advances on NeoX).
-// For those same STORE_ONLY/RESULT ops, the dest state is also advanced to the same nonce
-// so the bridge instance appears synced (no N3 execution is expected or needed).
+// for a set of pending operations. Only writes to bridge_src keys, never touching bridge_dst:
+// the destination state rises only from observed arrival (store-only and result messages
+// included), so an unrelayed direction never appears synced.
 func (bs *BridgeStateStore) BuildSourceStateWriteOps(ops []*types.BridgeOperation) ([]WriteOp, error) {
 	var writeOps []WriteOp
 	ensured := make(map[string]bool)
 	for _, op := range ops {
-		skipsDest := messageNeoXWithdrawalCompletedNeedsSourceState(op)
-		if op.Status != types.StatusPending && !skipsDest {
+		if op.Status != types.StatusPending {
 			continue
 		}
 		instanceID := InstanceIDFromOperation(op)
@@ -330,22 +331,6 @@ func (bs *BridgeStateStore) BuildSourceStateWriteOps(ops []*types.BridgeOperatio
 			writeOps = append(writeOps, WriteOp{Key: bridgeSrcPrefix + instanceID, Value: next})
 		} else {
 			return nil, fmt.Errorf("get source chain state %s: %w", instanceID, err)
-		}
-		// STORE_ONLY/RESULT NeoX withdrawals never get N3 execution. Advance the
-		// destination state to the same nonce so the sync computer reports synced.
-		if skipsDest {
-			nextDst := BuildDestChainState(op.Nonce, op.SourceBlockHeight, op.SourceTxHash, op.Timestamp, op.Root)
-			nextDst.Synthetic = true
-			var currentDst types.ChainState
-			if err := bs.store.Get(bridgeDstPrefix+instanceID, &currentDst); err == nil {
-				if shouldReplaceChainState(&currentDst, nextDst) {
-					writeOps = append(writeOps, WriteOp{Key: bridgeDstPrefix + instanceID, Value: nextDst})
-				}
-			} else if err == ErrNotFound {
-				writeOps = append(writeOps, WriteOp{Key: bridgeDstPrefix + instanceID, Value: nextDst})
-			} else {
-				return nil, fmt.Errorf("get dest chain state %s: %w", instanceID, err)
-			}
 		}
 	}
 	return writeOps, nil
@@ -470,11 +455,10 @@ func (bs *BridgeStateStore) RebuildFromOperations(logger *slog.Logger) error {
 			agg.maxSrcOp = &opCopy
 		}
 
-		// STORE_ONLY/RESULT NeoX withdrawals are completed without a dest tx.
-		// Include them as valid dest-state candidates so the rebuild reflects
-		// that those nonces were fully processed.
-		isSkipsDest := op.Status == types.StatusCompleted && messageNeoXWithdrawalCompletedNeedsSourceState(&op)
-		if op.Status == types.StatusCompleted && (op.DestTxHash != nil || isSkipsDest) {
+		// Only an observed destination transaction raises the destination
+		// state: a store-only or result message completed at send by an
+		// older version (no destination transaction) is not arrival.
+		if op.Status == types.StatusCompleted && op.DestTxHash != nil {
 			if agg.maxDstOp == nil || op.Nonce > agg.maxDstOp.Nonce {
 				opCopy := op
 				agg.maxDstOp = &opCopy
@@ -516,23 +500,17 @@ func (bs *BridgeStateStore) RebuildFromOperations(logger *slog.Logger) error {
 			if agg.maxDstOp.CompletionTimestamp != nil {
 				ct = *agg.maxDstOp.CompletionTimestamp
 			}
-			// For STORE_ONLY/RESULT ops there is no dest block/tx; fall back to source.
-			destBlock := agg.maxDstOp.SourceBlockHeight
+			var destBlock uint64
 			if agg.maxDstOp.DestBlockHeight != nil {
 				destBlock = *agg.maxDstOp.DestBlockHeight
-			}
-			destTxHash := agg.maxDstOp.SourceTxHash
-			if agg.maxDstOp.DestTxHash != nil {
-				destTxHash = *agg.maxDstOp.DestTxHash
 			}
 			state.DestState = BuildDestChainState(
 				agg.maxDstOp.Nonce,
 				destBlock,
-				destTxHash,
+				*agg.maxDstOp.DestTxHash,
 				ct,
 				agg.maxDstOp.Root,
 			)
-			state.DestState.Synthetic = messageNeoXWithdrawalCompletedNeedsSourceState(agg.maxDstOp)
 			changed = true
 		}
 

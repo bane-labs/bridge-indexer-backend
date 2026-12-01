@@ -125,7 +125,8 @@ func n3ReceivedState(txn *badger.Txn, obs LifecycleObservation) error {
 	var current types.ChainState
 	if err := n3Read(txn, bridgeDstPrefix+instance, &current); err != nil && err != ErrNotFound {
 		return err
-	} else if err == nil && !(current.Synthetic && current.Nonce == next.Nonce) && !shouldReplaceChainState(&current, next) {
+	} else if err == nil && !current.Synthetic && !shouldReplaceChainState(&current, next) {
+		// Verified arrival replaces synthetic bookkeeping at any nonce.
 		return nil
 	}
 	return n3Set(txn, bridgeDstPrefix+instance, next)

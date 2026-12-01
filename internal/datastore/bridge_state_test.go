@@ -425,6 +425,10 @@ func TestBridgeStateStore_InstanceIDFromOperation(t *testing.T) {
 	}
 }
 
+// A store-only or result message an older version completed at send (no
+// destination transaction) is not arrival: the rebuild raises no destination
+// state from it. A synthetic state such a version persisted keeps its
+// provenance when read back, marked or not.
 func TestRebuildSyntheticDestinationBehindSource(t *testing.T) {
 	for _, messageType := range []string{"store_only", "result"} {
 		t.Run(messageType, func(t *testing.T) {
@@ -456,11 +460,12 @@ func TestRebuildSyntheticDestinationBehindSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if state.SourceState.Nonce != 4 || state.DestState.Nonce != 3 || !state.DestState.Synthetic {
+			if state.SourceState.Nonce != 4 || state.DestState != nil {
 				t.Fatalf("invalid rebuilt state: %+v", state)
 			}
-			// Simulate an older unmarked record with a newer source checkpoint.
-			state.DestState.Synthetic = false
+			// Simulate an older unmarked synthetic record, as an older
+			// version stored it, with a newer source checkpoint.
+			state.DestState = BuildDestChainState(3, 30, "0xsynthetic", now, nil)
 			if err := bs.SaveBridgeState(state); err != nil {
 				t.Fatal(err)
 			}

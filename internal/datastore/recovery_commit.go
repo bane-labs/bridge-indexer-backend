@@ -480,7 +480,9 @@ func raiseChainState(txn *badger.Txn, key string, next *types.ChainState, replac
 	} else if err != nil {
 		return err
 	}
-	if shouldReplaceChainState(&current, next) || replaceSynthetic && current.Synthetic && !next.Synthetic && current.Nonce == next.Nonce {
+	// A verified received state replaces synthetic destination bookkeeping
+	// at any nonce: bookkeeping is not arrival.
+	if shouldReplaceChainState(&current, next) || replaceSynthetic && current.Synthetic && !next.Synthetic {
 		return n3Set(txn, key, next)
 	}
 	return nil
@@ -491,16 +493,7 @@ func raiseSourceState(txn *badger.Txn, op *types.BridgeOperation) error {
 	if err := ensureBridgeMetadata(txn, types.DirectionalBridgeState{InstanceID: instance, BridgeType: op.BridgeType, SrcChain: op.SourceChain, DstChain: op.DestinationChain, SrcToken: op.TokenContract, DstToken: op.DestTokenContract}); err != nil {
 		return err
 	}
-	if err := raiseChainState(txn, bridgeSrcPrefix+instance, BuildSourceChainState(op), false); err != nil {
-		return err
-	}
-	// STORE_ONLY/RESULT Neo X messages keep the live synthetic destination.
-	if messageNeoXWithdrawalCompletedNeedsSourceState(op) {
-		dst := BuildDestChainState(op.Nonce, op.SourceBlockHeight, op.SourceTxHash, op.Timestamp, op.Root)
-		dst.Synthetic = true
-		return raiseChainState(txn, bridgeDstPrefix+instance, dst, false)
-	}
-	return nil
+	return raiseChainState(txn, bridgeSrcPrefix+instance, BuildSourceChainState(op), false)
 }
 
 // raiseReceivedStates applies, per directional instance, the highest-nonce

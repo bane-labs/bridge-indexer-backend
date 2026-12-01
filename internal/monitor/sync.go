@@ -81,7 +81,9 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 			}
 		}
 	}
-	if state.SourceState == nil || state.DestState == nil {
+	// Synthetic destination bookkeeping is not an observed arrival: it never
+	// makes a direction synced (or relayed at all).
+	if state.SourceState == nil || state.DestState == nil || out.DstSynthetic {
 		out.Status = types.DirectionalSyncStatusUnknown
 		out.Reason = types.DirectionalSyncReasonMissingState
 		return out
