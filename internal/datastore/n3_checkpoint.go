@@ -15,16 +15,21 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 	if state.Chain != "neo_n3" {
 		return fmt.Errorf("unexpected checkpoint chain %q", state.Chain)
 	}
-	var reconciled []WriteOp
-	normalized := make([]*types.BridgeOperation, 0, len(ops))
-	for _, op := range ops {
-		result, err := s.reconcileDeferredCompletion(op, &reconciled)
-		if err != nil {
-			return err
-		}
-		normalized = append(normalized, result)
-	}
 	return retryLifecycleWrite(s.db, func(txn *badger.Txn) error {
+		// Deferred completions are read in this transaction: one committed
+		// meanwhile by the Neo X indexer conflicts it, and the retry applies it.
+		var reconciled []WriteOp
+		normalized := make([]*types.BridgeOperation, 0, len(ops))
+		for _, op := range ops {
+			result, err := reconcileDeferredCompletionWith(txnGetter(txn), op, &reconciled)
+			if err != nil {
+				return err
+			}
+			normalized = append(normalized, result)
+		}
+		if checkpointReadHook != nil {
+			checkpointReadHook(state.Chain)
+		}
 		if err := writeLifecycleObservations(txn, observations); err != nil {
 			return err
 		}
