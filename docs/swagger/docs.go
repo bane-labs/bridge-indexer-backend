@@ -585,14 +585,16 @@ const docTemplate = `{
                 "SOURCE_NONCE_GREATER_THAN_DESTINATION",
                 "ROOT_MISMATCH_AT_EQUAL_NONCE",
                 "MISSING_STATE",
-                "INVARIANT_VIOLATION"
+                "INVARIANT_VIOLATION",
+                "MISSING_ROOT_AT_EQUAL_NONCE"
             ],
             "x-enum-varnames": [
                 "DirectionalSyncReasonSynced",
                 "DirectionalSyncReasonSourceNonceGreater",
                 "DirectionalSyncReasonRootMismatchAtEqualNonce",
                 "DirectionalSyncReasonMissingState",
-                "DirectionalSyncReasonInvariantViolation"
+                "DirectionalSyncReasonInvariantViolation",
+                "DirectionalSyncReasonMissingRootAtEqualNonce"
             ]
         },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncStatus": {
@@ -620,7 +622,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "code": {
-                    "description": "rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,\npause_unavailable, coverage_unavailable, root_mismatch,\ndestination_ahead, destination_ahead_unverified, sync_state_missing,\nrelay_delayed, relay_assessment_unavailable, operations_stuck,\nstuck_unverified, evaluation_failed.",
+                    "description": "rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,\npause_unavailable, coverage_unavailable, root_mismatch,\ndestination_ahead, destination_ahead_unverified, sync_state_missing,\nsync_root_unavailable,\nrelay_delayed, relay_assessment_unavailable, operations_stuck,\nstuck_unverified, evaluation_failed.",
                     "type": "string"
                 },
                 "direction": {

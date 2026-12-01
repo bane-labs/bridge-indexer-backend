@@ -322,6 +322,9 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 					"The destination nonce is ahead of the observed source nonce; the source observation may be stale or its history incomplete."
 			}
 			add(isOpen, issue)
+		case r.Reason == types.DirectionalSyncReasonMissingRootAtEqualNonce:
+			issue.Code, issue.Severity, issue.Message = "sync_root_unavailable", "unknown", "Nonces are equal, but one side has no root to compare."
+			add(isOpen, issue)
 		case r.Reason == types.DirectionalSyncReasonMissingState:
 			issue.Code, issue.Severity, issue.Message = "sync_state_missing", "unknown", "Source or destination state of this direction has not been observed."
 			add(isOpen, issue)

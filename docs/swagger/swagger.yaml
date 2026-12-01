@@ -259,6 +259,7 @@ definitions:
     - ROOT_MISMATCH_AT_EQUAL_NONCE
     - MISSING_STATE
     - INVARIANT_VIOLATION
+    - MISSING_ROOT_AT_EQUAL_NONCE
     type: string
     x-enum-varnames:
     - DirectionalSyncReasonSynced
@@ -266,6 +267,7 @@ definitions:
     - DirectionalSyncReasonRootMismatchAtEqualNonce
     - DirectionalSyncReasonMissingState
     - DirectionalSyncReasonInvariantViolation
+    - DirectionalSyncReasonMissingRootAtEqualNonce
   github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncStatus:
     enum:
     - synced
@@ -289,6 +291,7 @@ definitions:
           rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,
           pause_unavailable, coverage_unavailable, root_mismatch,
           destination_ahead, destination_ahead_unverified, sync_state_missing,
+          sync_root_unavailable,
           relay_delayed, relay_assessment_unavailable, operations_stuck,
           stuck_unverified, evaluation_failed.
         type: string

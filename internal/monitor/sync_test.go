@@ -328,3 +328,20 @@ func TestSyncComputer_SyntheticSource(t *testing.T) {
 		t.Fatalf("observed block 0: %+v", got)
 	}
 }
+
+// Equal nonces with one root missing cannot be compared: unknown, not a
+// root mismatch.
+func TestSyncComputer_MissingRootAtEqualNonce(t *testing.T) {
+	root := "aa"
+	state := types.DirectionalBridgeState{BridgeType: types.BridgeTypeMessage, SrcChain: "neo_n3", DstChain: "neo_x",
+		SourceState: &types.ChainState{Nonce: 15, BlockNumber: 2400, TxHash: "0xsend"},
+		DestState:   &types.ChainState{Nonce: 15, Root: &root, BlockNumber: 5000, TxHash: "0xrelay"}}
+	got := (&SyncComputer{}).computeOne(state)
+	if got.Status != types.DirectionalSyncStatusUnknown || got.Reason != types.DirectionalSyncReasonMissingRootAtEqualNonce || got.SrcSynthetic {
+		t.Fatalf("missing source root: %+v", got)
+	}
+	state.SourceState.Root = &root
+	if got := (&SyncComputer{}).computeOne(state); got.Status != types.DirectionalSyncStatusSynced {
+		t.Fatalf("with roots: %+v", got)
+	}
+}

@@ -21,6 +21,8 @@ const (
 	DirectionalSyncReasonRootMismatchAtEqualNonce DirectionalSyncReason = "ROOT_MISMATCH_AT_EQUAL_NONCE"
 	DirectionalSyncReasonMissingState             DirectionalSyncReason = "MISSING_STATE"
 	DirectionalSyncReasonInvariantViolation       DirectionalSyncReason = "INVARIANT_VIOLATION"
+	// Equal nonces, but one side has no root: the roots cannot be compared.
+	DirectionalSyncReasonMissingRootAtEqualNonce DirectionalSyncReason = "MISSING_ROOT_AT_EQUAL_NONCE"
 )
 
 // DirectionalInstanceSync contains derived sync for a single directional bridge instance.

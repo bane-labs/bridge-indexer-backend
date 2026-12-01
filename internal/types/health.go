@@ -63,6 +63,7 @@ type HealthIssue struct {
 	// rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,
 	// pause_unavailable, coverage_unavailable, root_mismatch,
 	// destination_ahead, destination_ahead_unverified, sync_state_missing,
+	// sync_root_unavailable,
 	// relay_delayed, relay_assessment_unavailable, operations_stuck,
 	// stuck_unverified, evaluation_failed.
 	Code string `json:"code"`
