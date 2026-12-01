@@ -200,3 +200,27 @@ func TestVerifiedArrivalReplacesSyntheticDestination(t *testing.T) {
 		}
 	}
 }
+
+// A stored record without a decoded message type falls back to the N3 Store
+// metadata: a store-only arrival completes it, an executable one does not.
+func TestArrivalTypeFallsBackToStoreMetadata(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	for _, n := range []uint64{11, 12} {
+		op := neoxMessage(n, "")
+		op.AMBMessageType = nil
+		if err := os.SaveOperation(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 920}, nil, nil,
+		[]LifecycleObservation{n3Arrival(t, 11, 1, 0), n3Arrival(t, 12, 0, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if op := legacy(t, os, 11); !completedAt(op, 11) {
+		t.Fatalf("untyped store-only: %+v", op)
+	}
+	if op := legacy(t, os, 12); op.Status != types.StatusPending {
+		t.Fatalf("untyped executable: %+v", op)
+	}
+}
