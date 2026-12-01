@@ -66,4 +66,27 @@ func TestStuckDetectorAlerts(t *testing.T) {
 	if rec.alerts[0].Operation.Nonce != 3 {
 		t.Fatalf("alerted: %+v", rec.alerts[0].Operation)
 	}
+
+	// The destination not known to be indexed to its tip: the operation
+	// stays pending (its arrival may be unindexed) and is checked again.
+	tip := struct{ current, known bool }{}
+	d.SetIndexedToTip(func(string) (bool, bool) { return tip.current, tip.known })
+	save(4)
+	check(1)
+	tip.known = true
+	check(1)
+	if op, _ := f.opStore.GetOperation(types.BridgeTypeNative, types.DirectionDeposit, 4); op.Status != types.StatusPending {
+		t.Fatalf("behind the tip: %s", op.Status)
+	}
+	tip.current = true
+	check(2, 4)
+
+	// The health snapshot drives it in production.
+	if _, known := f.m.IndexedToTip("neo_x"); known {
+		t.Fatal("indexing known before the first check")
+	}
+	f.eval()
+	if current, known := f.m.IndexedToTip("neo_x"); !current || !known {
+		t.Fatal("indexing at the tip not reported")
+	}
 }

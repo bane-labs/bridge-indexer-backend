@@ -43,6 +43,16 @@ type StuckDetector struct {
 	alerter    alerter.Alerter
 	thresholds StuckThresholds
 	logger     *slog.Logger
+	// indexedToTip, when set, tells whether a destination chain is indexed
+	// to its tip (OperationalHealthMonitor.IndexedToTip).
+	indexedToTip func(chain string) (current, known bool)
+}
+
+// SetIndexedToTip makes overdue operations wait while their destination
+// chain is not known to be indexed to its tip: their arrival may be in
+// blocks not yet indexed. They stay pending and are checked again.
+func (d *StuckDetector) SetIndexedToTip(f func(chain string) (current, known bool)) {
+	d.indexedToTip = f
 }
 
 func NewStuckDetector(opStore *datastore.OperationStore, a alerter.Alerter, thresholds StuckThresholds, logger *slog.Logger) *StuckDetector {
@@ -79,13 +89,19 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 		if now.Sub(op.Timestamp) <= limit {
 			continue
 		}
-		class, err := classifyOverdue(d.opStore, &op, proven)
+		_, dst := chainsOf(op.Direction)
+		atTip := true
+		if d.indexedToTip != nil {
+			current, known := d.indexedToTip(dst)
+			atTip = current && known
+		}
+		class, err := classifyOverdue(d.opStore, &op, func(chain string) bool { return atTip && proven(chain) })
 		if err != nil {
 			d.logger.Error("Failed to classify overdue operation", "nonce", op.Nonce, "error", err)
 			continue
 		}
-		if class == arrivalExempt {
-			continue
+		if class == arrivalExempt || class == arrivalUnverified && !atTip {
+			continue // checked again once the destination is indexed to its tip
 		}
 
 		stuckOp := op
@@ -132,7 +148,8 @@ const (
 // classifyOverdue applies the settlement-first rule to an overdue
 // operation: verified arrival means it is not relay-stuck, whatever its
 // claim or execution; missing arrival needs an operation with a lifecycle
-// identity and complete destination evidence (complete(dstChain)).
+// identity and complete destination evidence (complete(dstChain): proven
+// coverage, indexed to the tip).
 func classifyOverdue(opStore *datastore.OperationStore, op *types.BridgeOperation, complete func(chain string) bool) (arrivalClass, error) {
 	// Existing stuck rule: never executing a message is a valid recipient choice.
 	if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal {

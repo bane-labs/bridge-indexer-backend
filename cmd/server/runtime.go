@@ -216,6 +216,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 			},
 		},
 		monitor.OperationalHealthConfig{Interval: cfg.HealthCheckInterval, RPCFailureWindow: cfg.HealthRPCFailure, StallWindow: cfg.HealthStall, RelayWindow: cfg.HealthRelay}, logger)
+	stuckDetector.SetIndexedToTip(operational.IndexedToTip)
 
 	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, logger)
 	server := &http.Server{

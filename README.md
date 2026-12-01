@@ -316,7 +316,9 @@ For each deposit or withdrawal:
 
 - If a source-chain event with nonce does not appear on the destination chain
 - Within a configurable time threshold (Default: 5 minutes, configurable via environment variable)
-- Mark operation as stuck (legacy status), and alert only when missing arrival is established: no alert when arrival is verified (the operation awaits a claim or execution) or when the destination chain's history coverage is not proven (logged instead)
+- While the destination chain is not known to be indexed to its tip (from the latest `GET /health` check), the operation stays pending and is checked again: its arrival may be in unindexed blocks
+- Otherwise mark it stuck (legacy status), and alert only when missing arrival is established: no alert when arrival is verified (the operation awaits a claim or execution) or when the destination chain's history coverage is not proven (logged instead)
+- An operation marked stuck is not checked again, so one that was not alerted (unproven coverage) does not alert later when coverage is proven; `GET /health` reports it as `operations_stuck` from then on
 
 ### Bridge Pause Detection
 
