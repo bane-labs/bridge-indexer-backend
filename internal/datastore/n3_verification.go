@@ -21,12 +21,15 @@ import (
 
 const verificationKey = "lifecycle_verify:v1:neo_n3"
 
-// VerificationAnchor is contract state read at one N3 block. Both reads of
-// the chain height around the calls agreed, so the state is that block's.
+// VerificationAnchor bounds a set of contract state reads: they started at
+// block Height (whose hash is recorded) and ended by block Through. Bridge
+// nonces only grow, claimables are only deleted and executions only set, so
+// a state read in between holds at Height and is evidenced by Through.
 type VerificationAnchor struct {
 	Network   uint32    `json:"network"`
 	Height    uint64    `json:"height"`
 	Hash      string    `json:"hash"`
+	Through   uint64    `json:"through"`
 	Contracts []string  `json:"contracts"`
 	ReadAt    time.Time `json:"read_at"`
 }
@@ -87,12 +90,16 @@ type VerificationGap struct {
 	ScanParent string `json:"scan_parent,omitempty"`
 	Located    bool   `json:"located,omitempty"`  // the plugin's candidates were tried
 	Attempts   int    `json:"attempts,omitempty"` // known-block fetches so far
+	// AttemptMark is the evidence progress (scanned plus candidate blocks)
+	// at the last known-block fetch: new evidence elsewhere allows another.
+	AttemptMark uint64 `json:"attempt_mark,omitempty"`
+	ToNonce     uint64 `json:"to_nonce,omitempty"` // last nonce of a missing run
 }
 
 // VerificationState is the worker's persisted progress. It is rewritten
 // whole after each step, so an interrupted run resumes from the last one.
 type VerificationState struct {
-	Phase     string                 `json:"phase"` // anchoring, waiting, reconciling, resolving, blocked, complete
+	Phase     string                 `json:"phase"` // anchoring, waiting, reconciling, resolving, blocked, failed, complete
 	Round     uint64                 `json:"round"`
 	Anchor    *VerificationAnchor    `json:"anchor,omitempty"`
 	StateAt   *VerificationAnchor    `json:"state_at,omitempty"` // claim and execution state reads
@@ -104,6 +111,7 @@ type VerificationState struct {
 	UnresolvedClaims  int               `json:"unresolved_claims"`
 	Gaps              []VerificationGap `json:"gaps,omitempty"`
 	ScannedBlocks     uint64            `json:"scanned_blocks"`
+	RefetchedBlocks   uint64            `json:"refetched_blocks"` // known-block gaps, outside the budget
 	CandidateBlocks   uint64            `json:"candidate_blocks"`
 	ScanSeconds       float64           `json:"scan_seconds"`
 	BudgetBlocks      uint64            `json:"budget_blocks"`
@@ -272,8 +280,9 @@ func (os *OperationStore) ConcludeN3Reconciliation(res ReconciliationResult) (*R
 		if err := n3Read(txn, indexerStateKey("neo_n3"), &live); err != nil {
 			return fmt.Errorf("live checkpoint: %w", err)
 		}
-		if res.Anchor.Height < m.TargetHeight || res.Anchor.Height > live.LastBlockHeight || res.StateAt.Height < res.Anchor.Height || res.StateAt.Height > live.LastBlockHeight {
-			return fmt.Errorf("reconciliation anchor %d (state %d) must lie between target %d and live checkpoint %d", res.Anchor.Height, res.StateAt.Height, m.TargetHeight, live.LastBlockHeight)
+		through := max(res.Anchor.Height, res.Anchor.Through, res.StateAt.Height, res.StateAt.Through)
+		if res.Anchor.Height < m.TargetHeight || through > live.LastBlockHeight || res.StateAt.Height < res.Anchor.Height {
+			return fmt.Errorf("reconciliation anchor %d (state from %d, reads through %d) must lie between target %d and live checkpoint %d", res.Anchor.Height, res.StateAt.Height, through, m.TargetHeight, live.LastBlockHeight)
 		}
 		if res.Anchor.Hash == "" || res.StateAt.Hash == "" || !slices.Equal(res.Anchor.Contracts, m.WatchedContracts) {
 			return errors.New("reconciliation anchor lacks a block hash or names other contracts")

@@ -584,12 +584,19 @@ const docTemplate = `{
                 },
                 "read_at": {
                     "type": "string"
+                },
+                "through": {
+                    "type": "integer"
                 }
             }
         },
         "github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationGap": {
             "type": "object",
             "properties": {
+                "attempt_mark": {
+                    "description": "AttemptMark is the evidence progress (scanned plus candidate blocks)\nat the last known-block fetch: new evidence elsewhere allows another.",
+                    "type": "integer"
+                },
                 "attempts": {
                     "description": "known-block fetches so far",
                     "type": "integer"
@@ -629,6 +636,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "to": {
+                    "type": "integer"
+                },
+                "to_nonce": {
+                    "description": "last nonce of a missing run",
                     "type": "integer"
                 }
             }
@@ -708,8 +719,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "phase": {
-                    "description": "anchoring, waiting, reconciling, resolving, blocked, complete",
+                    "description": "anchoring, waiting, reconciling, resolving, blocked, failed, complete",
                     "type": "string"
+                },
+                "refetched_blocks": {
+                    "description": "known-block gaps, outside the budget",
+                    "type": "integer"
                 },
                 "round": {
                     "type": "integer"

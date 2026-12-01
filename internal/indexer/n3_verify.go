@@ -82,7 +82,12 @@ func NewN3Verifier(client *n3.Client, rec *Recoverer, store *datastore.Store, op
 	}
 	v := &N3Verifier{opStore: opStore, store: store, reader: n3ClientReader{client}, scanner: recovererScanner{rec},
 		bridge: rec.n3.processor.neoXBridge, message: rec.n3.processor.messageBridge, contracts: rec.contracts, opts: opts, logger: logger, now: time.Now,
-		mainnet: func(ctx context.Context) (uint32, error) { return rec.n3.network, rec.requireMainnet(ctx) }}
+		mainnet: func(ctx context.Context) (uint32, error) {
+			if err := rec.requireMainnet(ctx); err != nil {
+				return 0, PermanentError{err}
+			}
+			return rec.n3.network, nil
+		}}
 	return v.withDefaults(), nil
 }
 
@@ -120,13 +125,13 @@ func (v *N3Verifier) Run(ctx context.Context) (*datastore.VerificationState, err
 		return st, fmt.Errorf("N3 recovery manifest: %w", err)
 	}
 	if !slices.Equal(m.WatchedContracts, v.contracts) {
-		return st, fmt.Errorf("configured contracts %v differ from manifest %v", v.contracts, m.WatchedContracts)
+		return st, v.fail(st, fmt.Errorf("configured contracts %v differ from manifest %v", v.contracts, m.WatchedContracts))
 	}
 	// The manifest's captured target binds this node to the recovered chain.
 	if hash, err := v.reader.BlockHash(ctx, m.TargetHeight); err != nil {
 		return st, fmt.Errorf("N3 block %d: %w", m.TargetHeight, err)
 	} else if !strings.EqualFold(strings.TrimPrefix(hash, "0x"), strings.TrimPrefix(m.TargetHash, "0x")) {
-		return st, fmt.Errorf("N3 block %d hash %s differs from the manifest's %s: wrong chain or endpoint", m.TargetHeight, hash, m.TargetHash)
+		return st, v.fail(st, fmt.Errorf("N3 block %d hash %s differs from the manifest's %s: wrong chain or endpoint", m.TargetHeight, hash, m.TargetHash))
 	}
 	for ctx.Err() == nil {
 		if m, err = v.opStore.GetRecoveryManifest(chainN3); err != nil {
@@ -138,6 +143,9 @@ func (v *N3Verifier) Run(ctx context.Context) (*datastore.VerificationState, err
 		}
 		progressed, err := v.round(ctx, st, m)
 		if err != nil {
+			if errors.As(err, new(PermanentError)) {
+				return st, v.fail(st, err)
+			}
 			st.LastError = err.Error()
 			_ = v.opStore.SaveVerificationState(st)
 			return st, err
@@ -147,10 +155,24 @@ func (v *N3Verifier) Run(ctx context.Context) (*datastore.VerificationState, err
 			if st.Phase != "complete" {
 				st.Phase = "blocked"
 			}
+			if v.logger != nil {
+				v.logger.Info("N3 verification", "phase", st.Phase, "message", st.Message)
+			}
 			return st, v.opStore.SaveVerificationState(st)
 		}
 	}
 	return st, ctx.Err()
+}
+
+// fail records a permanent failure; the worker stops on it.
+func (v *N3Verifier) fail(st *datastore.VerificationState, err error) error {
+	var p PermanentError
+	if !errors.As(err, &p) {
+		err = PermanentError{err}
+	}
+	st.LastError = err.Error()
+	v.step(st, "failed", err.Error())
+	return err
 }
 
 func (v *N3Verifier) step(st *datastore.VerificationState, phase, msg string) {
@@ -173,11 +195,11 @@ func (v *N3Verifier) round(ctx context.Context, st *datastore.VerificationState,
 		return false, err
 	}
 	st.Anchor = anchor
-	if err := v.waitLive(ctx, st, anchor.Height); err != nil {
+	if err := v.waitLive(ctx, st, anchor.Through); err != nil {
 		return false, err
 	}
 	v.step(st, "reconciling", fmt.Sprintf("against contract state at %d", anchor.Height))
-	seqs, gaps, sparse, err := v.reconcile(anchor.Height, nonces)
+	seqs, gaps, sparse, err := v.reconcile(anchor, nonces)
 	if err != nil {
 		return false, err
 	}
@@ -193,11 +215,11 @@ func (v *N3Verifier) round(ctx context.Context, st *datastore.VerificationState,
 	st.UnresolvedClaims = len(claims)
 	for _, c := range claims {
 		// Refetching the claim's block pairs it once its claimable is stored.
-		gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapKnownBlock, Sequence: "unresolved_n3_claims", Missing: "verified claimable pair",
+		gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapKnownBlock, Sequence: unresolvedClaimsSequence, Missing: "verified claimable pair",
 			Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeToken, Direction: types.DirectionWithdrawal, Nonce: c.Nonce, DestinationToken: c.DestinationToken},
 			From:     c.Evidence.BlockHeight, To: c.Evidence.BlockHeight})
 	}
-	gaps = mergeGapProgress(append(gaps, sparseGaps...), st.Gaps)
+	gaps = mergeGapProgress(append(gaps, sparseGaps...), st.Gaps, evidenceMark(st))
 	st.Gaps = gaps
 	if len(gaps) == 0 && st.UnresolvedClaims == 0 && sequencesComplete(seqs) {
 		if !m.Contiguous() {
@@ -211,7 +233,24 @@ func (v *N3Verifier) round(ctx context.Context, st *datastore.VerificationState,
 		v.step(st, "complete", fmt.Sprintf("reconciled at %d; run 'recover handoff --chain neo_n3' to publish", anchor.Height))
 		return false, nil
 	}
-	return v.resolve(ctx, st)
+	progressed, err := v.resolve(ctx, st)
+	if err == nil && !progressed {
+		var incomplete []string
+		for _, s := range seqs {
+			if !s.Done() {
+				incomplete = append(incomplete, fmt.Sprintf("%s (%d of %d, pairs %v, inconsistent %d)", s.Name, s.Complete, s.ContractNonce, s.Pairs, s.Inconsistent))
+			}
+		}
+		open := 0
+		for _, g := range gaps {
+			if g.Status != datastore.GapNotFound {
+				open++
+			}
+		}
+		st.Message = fmt.Sprintf("blocked: %d gaps over budget or open, %d not found, %d unresolved N3 claims; incomplete sequences: %s",
+			open, len(gaps)-open, st.UnresolvedClaims, strings.Join(incomplete, "; "))
+	}
+	return progressed, err
 }
 
 func sequencesComplete(seqs []datastore.VerificationSequence) bool {
@@ -251,36 +290,35 @@ type contractNonces struct {
 	tokenDeposit, tokenWithdrawal                                      map[string]uint64 // by N3 token (LE hex)
 }
 
-// bracketedRead runs read between two equal chain heights, so its state is
-// that block's; it retries when a block arrives meanwhile.
-func (v *N3Verifier) bracketedRead(ctx context.Context, read func() error) (*datastore.VerificationAnchor, error) {
-	for attempt := 0; attempt < 10; attempt++ {
-		before, err := v.reader.Height(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := read(); err != nil {
-			return nil, err
-		}
-		after, err := v.reader.Height(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if before != after {
-			continue
-		}
-		hash, err := v.reader.BlockHash(ctx, before)
-		if err != nil {
-			return nil, err
-		}
-		return &datastore.VerificationAnchor{Network: v.network, Height: before, Hash: hash, Contracts: v.contracts, ReadAt: v.now().UTC()}, nil
+// rangedRead runs read between two chain heights h0 <= h1. Bridge nonces
+// only grow, claimables are only deleted and executions only set, so what
+// read sees holds at h0 and is in blocks at or below h1: no single-block
+// snapshot is needed, however long the reads take.
+func (v *N3Verifier) rangedRead(ctx context.Context, read func() error) (*datastore.VerificationAnchor, error) {
+	before, err := v.reader.Height(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("the N3 chain advanced during every state read")
+	if err := read(); err != nil {
+		return nil, err
+	}
+	after, err := v.reader.Height(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if after < before {
+		return nil, fmt.Errorf("the N3 node's height went back from %d to %d", before, after)
+	}
+	hash, err := v.reader.BlockHash(ctx, before)
+	if err != nil {
+		return nil, err
+	}
+	return &datastore.VerificationAnchor{Network: v.network, Height: before, Hash: hash, Through: after, Contracts: v.contracts, ReadAt: v.now().UTC()}, nil
 }
 
 func (v *N3Verifier) anchor(ctx context.Context) (*datastore.VerificationAnchor, contractNonces, error) {
 	var n contractNonces
-	a, err := v.bracketedRead(ctx, func() error {
+	a, err := v.rangedRead(ctx, func() error {
 		n = contractNonces{tokenDeposit: map[string]uint64{}, tokenWithdrawal: map[string]uint64{}}
 		for _, c := range []struct {
 			contract util.Uint160
@@ -388,12 +426,12 @@ type sequenceEntry struct {
 }
 
 // reconcile compares the database with the contract nonces at anchor.
-func (v *N3Verifier) reconcile(anchor uint64, n contractNonces) ([]datastore.VerificationSequence, []datastore.VerificationGap, []sparseCheck, error) {
+func (v *N3Verifier) reconcile(anchor *datastore.VerificationAnchor, n contractNonces) ([]datastore.VerificationSequence, []datastore.VerificationGap, []sparseCheck, error) {
 	var seqs []datastore.VerificationSequence
 	var gaps []datastore.VerificationGap
 	var sparse []sparseCheck
 	add := func(seq datastore.VerificationSequence, entries map[uint64]sequenceEntry, floor uint64) {
-		gaps = append(gaps, denseGaps(&seq, entries, floor, anchor)...)
+		gaps = append(gaps, denseGaps(&seq, entries, floor, anchor.Height, anchor.Through)...)
 		seqs = append(seqs, seq)
 	}
 
@@ -520,15 +558,15 @@ func sequenceName(bt types.BridgeType, token string) string {
 }
 
 // denseGaps fills seq.Complete and returns the gaps of nonces 1 through
-// seq.ContractNonce: runs of missing nonces, bracketed by their nearest
-// stored neighbours' blocks (the deployment block and the anchor at the
-// ends), and stored nonces whose known block lacks facts. A stored nonce
-// beyond the contract's at or below the anchor contradicts it.
-func denseGaps(seq *datastore.VerificationSequence, entries map[uint64]sequenceEntry, floor, anchor uint64) []datastore.VerificationGap {
+// seq.ContractNonce (read between blocks from and through): runs of missing
+// nonces, bracketed by their nearest stored neighbours' blocks (the
+// deployment block and through at the ends), and stored nonces whose known
+// block lacks facts. A stored nonce beyond the contract's at a block at or
+// below from contradicts the contract (counted, not refetched).
+func denseGaps(seq *datastore.VerificationSequence, entries map[uint64]sequenceEntry, floor, from, through uint64) []datastore.VerificationGap {
 	var gaps []datastore.VerificationGap
 	for nonce, e := range entries {
-		if nonce > seq.ContractNonce && e.block <= anchor {
-			gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapKnownBlock, Sequence: seq.Name, Identity: e.id, Missing: "nonce beyond the contract's: inconsistent record", From: e.block, To: e.block})
+		if nonce > seq.ContractNonce && e.block <= from {
 			seq.Inconsistent++
 		}
 	}
@@ -549,18 +587,18 @@ func denseGaps(seq *datastore.VerificationSequence, entries map[uint64]sequenceE
 			}
 			end++
 		}
-		from, to := floor, anchor
+		lo, hi := floor, through
 		for j := k - 1; j >= 1; j-- {
 			if p, ok := entries[j]; ok {
-				from = p.block
+				lo = p.block
 				break
 			}
 		}
 		if n, ok := entries[end+1]; ok && end < seq.ContractNonce {
-			to = n.block
+			hi = n.block
 		}
-		gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapMissingNonce, Sequence: seq.Name,
-			Identity: datastore.OperationIdentity{BridgeType: seq.BridgeType, Direction: seq.Direction, Nonce: k}, Missing: fmt.Sprintf("nonces %d-%d", k, end), From: from, To: to})
+		gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapMissingNonce, Sequence: seq.Name, ToNonce: end,
+			Identity: datastore.OperationIdentity{BridgeType: seq.BridgeType, Direction: seq.Direction, Nonce: k}, Missing: fmt.Sprintf("nonces %d-%d", k, end), From: lo, To: hi})
 		k = end
 	}
 	return gaps
@@ -572,7 +610,7 @@ func denseGaps(seq *datastore.VerificationSequence, entries map[uint64]sequenceE
 func (v *N3Verifier) checkSparse(ctx context.Context, st *datastore.VerificationState, checks []sparseCheck) (*datastore.VerificationAnchor, []datastore.VerificationGap, int, int, error) {
 	claimable := map[string]map[uint64]bool{} // prefix -> nonces in storage
 	executed, notExecutable := map[uint64]bool{}, map[uint64]bool{}
-	at, err := v.bracketedRead(ctx, func() error {
+	at, err := v.rangedRead(ctx, func() error {
 		clear(claimable)
 		clear(executed)
 		clear(notExecutable)
@@ -627,7 +665,7 @@ func (v *N3Verifier) checkSparse(ctx context.Context, st *datastore.Verification
 	if err != nil {
 		return nil, nil, 0, 0, err
 	}
-	if err := v.waitLive(ctx, st, at.Height); err != nil {
+	if err := v.waitLive(ctx, st, at.Through); err != nil {
 		return nil, nil, 0, 0, err
 	}
 	var gaps []datastore.VerificationGap
@@ -640,12 +678,12 @@ func (v *N3Verifier) checkSparse(ctx context.Context, st *datastore.Verification
 		if c.kind == datastore.GapClaim {
 			prefix, _ := claimablePrefix(c.id)
 			switch inStorage := claimable[string(prefix)][c.id.Nonce]; {
-			case inStorage && l.Claim != nil:
+			case inStorage && l.Claim != nil && l.Claim.BlockHeight <= at.Height:
 				return nil, nil, 0, 0, fmt.Errorf("%s nonce %d: claim evidence stored, but the claimable is still in contract storage", c.sequence, c.id.Nonce)
 			case inStorage:
-				open++
+				open++ // unclaimed at at.Height (a later claim may be stored already)
 			case l.Claim == nil:
-				gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapClaim, Sequence: c.sequence, Identity: c.id, Missing: "claim", From: c.from, To: at.Height})
+				gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapClaim, Sequence: c.sequence, Identity: c.id, Missing: "claim", From: c.from, To: at.Through})
 			}
 			continue
 		}
@@ -654,7 +692,7 @@ func (v *N3Verifier) checkSparse(ctx context.Context, st *datastore.Verification
 		case !executed[c.id.Nonce]:
 			pending++
 		case l.Execution == nil:
-			gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapExecution, Sequence: c.sequence, Identity: c.id, Missing: "execution", From: c.from, To: at.Height})
+			gaps = append(gaps, datastore.VerificationGap{Kind: datastore.GapExecution, Sequence: c.sequence, Identity: c.id, Missing: "execution", From: c.from, To: at.Through})
 		}
 	}
 	return at, gaps, open, pending, nil
@@ -690,34 +728,91 @@ func storageNonce(key, prefix []byte) (uint64, error) {
 
 const maxKnownBlockAttempts = 3
 
-// mergeGapProgress keeps the scan cursor and status of gaps whose identity
-// and bracket are unchanged since the last round.
-func mergeGapProgress(gaps, previous []datastore.VerificationGap) []datastore.VerificationGap {
+const unresolvedClaimsSequence = "unresolved_n3_claims"
+
+// PermanentError stops the worker: retrying cannot help (another chain or
+// contracts, or decoded evidence that conflicts with stored evidence).
+type PermanentError struct{ Err error }
+
+func (e PermanentError) Error() string { return e.Err.Error() }
+func (e PermanentError) Unwrap() error { return e.Err }
+
+func permanentIfConflict(err error) error {
+	if strings.Contains(err.Error(), "conflicting") {
+		return PermanentError{err}
+	}
+	return err
+}
+
+// gapID identifies a gap across rounds by what it misses and where its
+// bracket starts. The end moves with the chain head at the ends of a
+// sequence, so it is not part of it.
+func gapID(g datastore.VerificationGap) string {
+	return fmt.Sprintf("%s:%s:%d:%s:%d", g.Kind, g.Sequence, g.Identity.Nonce, g.Identity.DestinationToken, g.From)
+}
+
+// evidenceMark counts the blocks whose evidence was added by scans and
+// candidate fetches (not by known-block refetches).
+func evidenceMark(st *datastore.VerificationState) uint64 {
+	return st.ScannedBlocks + st.CandidateBlocks
+}
+
+// mergeGapProgress carries each gap's progress over from the last round.
+// A kept gap keeps its first end: a nonce at or below the contract's nonce
+// then, or a claim or execution already visible then, lies at or below it.
+func mergeGapProgress(gaps, previous []datastore.VerificationGap, mark uint64) []datastore.VerificationGap {
+	prev := make(map[string]datastore.VerificationGap, len(previous))
+	for _, p := range previous {
+		prev[p.ID] = p
+	}
 	for i := range gaps {
 		g := &gaps[i]
-		g.ID = fmt.Sprintf("%s:%s:%d:%d-%d", g.Kind, g.Sequence, g.Identity.Nonce, g.From, g.To)
-		g.Status = datastore.GapOpen
-		for _, p := range previous {
-			if p.ID == g.ID {
-				g.Status, g.ScanNext, g.ScanParent, g.Located, g.Attempts = p.Status, p.ScanNext, p.ScanParent, p.Located, p.Attempts
-				switch {
-				case g.Kind == datastore.GapKnownBlock && g.Attempts < maxKnownBlockAttempts:
-					// Its facts may depend on evidence other gaps added since
-					// (a claim's pair): fetch the block again, a bounded number of times.
-					g.Status, g.ScanNext, g.ScanParent = datastore.GapOpen, 0, ""
-				case g.Status == datastore.GapResolved || g.Kind == datastore.GapKnownBlock:
-					// Still missing after its bracket was scanned in full.
-					g.Status = datastore.GapNotFound
-				}
+		g.ID, g.Status = gapID(*g), datastore.GapOpen
+		p, ok := prev[g.ID]
+		if !ok {
+			continue
+		}
+		g.To = min(g.To, p.To)
+		g.ScanNext, g.ScanParent, g.Located, g.Attempts, g.AttemptMark = p.ScanNext, p.ScanParent, p.Located, p.Attempts, p.AttemptMark
+		switch {
+		case g.Kind == datastore.GapKnownBlock:
+			if p.AttemptMark != mark {
+				g.Attempts = 0 // evidence added elsewhere may complete it now (a claim's pair)
 			}
+			g.ScanNext, g.ScanParent = 0, ""
+			if g.Attempts >= maxKnownBlockAttempts {
+				g.Status = datastore.GapNotFound
+			}
+		case p.Status == datastore.GapResolved || p.Status == datastore.GapNotFound:
+			g.Status = datastore.GapNotFound // still missing after its bracket was scanned in full
+		case p.Status == datastore.GapOverBudget || p.Status == datastore.GapScanning:
+			g.Status = p.Status
 		}
 	}
-	sort.SliceStable(gaps, func(i, j int) bool { return gaps[i].To-gaps[i].From < gaps[j].To-gaps[j].From })
+	// Known blocks first (their facts may be prerequisites), then smaller
+	// brackets; unresolved claims last, once their pairs may be stored.
+	rank := func(g datastore.VerificationGap) int {
+		switch {
+		case g.Sequence == unresolvedClaimsSequence:
+			return 2
+		case g.Kind == datastore.GapKnownBlock:
+			return 0
+		}
+		return 1
+	}
+	sort.SliceStable(gaps, func(i, j int) bool {
+		if rank(gaps[i]) != rank(gaps[j]) {
+			return rank(gaps[i]) < rank(gaps[j])
+		}
+		return gaps[i].To-gaps[i].From < gaps[j].To-gaps[j].From
+	})
 	return gaps
 }
 
-// resolve works the gaps, smallest bracket first: candidates from the event
-// filter (positive evidence only), then full scans within the budget.
+// resolve works the gaps: known blocks are refetched (outside the budget);
+// others get the event filter's candidates once (positive evidence only),
+// then a block-by-block scan within the remaining budget that stops as
+// soon as the missing facts are stored.
 func (v *N3Verifier) resolve(ctx context.Context, st *datastore.VerificationState) (bool, error) {
 	progressed := false
 	for i := range st.Gaps {
@@ -728,10 +823,17 @@ func (v *N3Verifier) resolve(ctx context.Context, st *datastore.VerificationStat
 		if g.Status == datastore.GapNotFound {
 			continue
 		}
-		if g.Kind == datastore.GapKnownBlock {
+		known := g.Kind == datastore.GapKnownBlock
+		if known {
 			g.Attempts++
+			g.AttemptMark = evidenceMark(st)
+			if err := v.scanGap(ctx, st, g, g.To); err != nil {
+				return progressed, err
+			}
+			progressed = true
+			continue
 		}
-		if !g.Located && g.Kind != datastore.GapKnownBlock {
+		if !g.Located {
 			heights, ok := v.scanner.Candidates(ctx, g.From, g.To)
 			g.Located = ok // without a usable filter now, it is asked again next run
 			if ok && len(heights) > 0 {
@@ -742,7 +844,7 @@ func (v *N3Verifier) resolve(ctx context.Context, st *datastore.VerificationStat
 				}
 				res, err := v.opStore.CommitVerificationCandidates(r, v.stale(b))
 				if err != nil {
-					return progressed, err
+					return progressed, permanentIfConflict(err)
 				}
 				st.CandidateBlocks += uint64(len(heights))
 				st.Observations += uint64(len(b.Observations))
@@ -751,42 +853,109 @@ func (v *N3Verifier) resolve(ctx context.Context, st *datastore.VerificationStat
 				continue // re-reconcile before scanning
 			}
 		}
-		size := g.To - g.From + 1
 		if g.ScanNext == 0 {
 			g.ScanNext = g.From
 		}
-		remaining := g.To - g.ScanNext + 1
-		if g.Kind != datastore.GapKnownBlock && st.ScannedBlocks+remaining > v.opts.BudgetBlocks {
+		if st.ScannedBlocks >= v.opts.BudgetBlocks {
 			g.Status = datastore.GapOverBudget
 			continue
 		}
+		limit := min(g.To, g.ScanNext+(v.opts.BudgetBlocks-st.ScannedBlocks)-1)
 		g.Status = datastore.GapScanning
-		for g.ScanNext <= g.To {
-			if ctx.Err() != nil {
-				return progressed, ctx.Err()
-			}
-			to := min(g.To, g.ScanNext+v.opts.Batch-1)
-			started := v.now()
-			r, b, err := v.scanner.Scan(ctx, g.ScanNext, to)
-			if err != nil {
-				return progressed, err
-			}
-			res, err := v.opStore.CommitVerificationScan(r, v.stale(b), g.ScanParent)
-			if err != nil {
-				return progressed, err
-			}
-			st.ScanSeconds += v.now().Sub(started).Seconds()
-			st.ScannedBlocks += to - g.ScanNext + 1
-			st.Observations += uint64(len(b.Observations))
-			st.InsertedOps += uint64(res.InsertedOperations)
-			g.ScanNext, g.ScanParent = to+1, r.ToHash
-			progressed = true
-			v.step(st, "resolving", fmt.Sprintf("%s: scanned through %d of %d-%d (%d blocks)", g.ID, to, g.From, g.To, size))
+		if err := v.scanGap(ctx, st, g, limit); err != nil {
+			return progressed, err
 		}
-		g.Status = datastore.GapResolved
+		progressed = true
+		switch filled, err := v.filled(*g); {
+		case err != nil:
+			return progressed, err
+		case filled:
+			g.Status = datastore.GapOpen // found: the next round drops it
+		case g.ScanNext > g.To:
+			g.Status = datastore.GapResolved
+		default:
+			g.Status = datastore.GapOverBudget
+		}
 	}
 	v.step(st, "resolving", fmt.Sprintf("%d gaps worked", len(st.Gaps)))
 	return progressed, nil
+}
+
+// scanGap scans [g.ScanNext, limit] block by block in committed batches,
+// stopping early once the gap's facts are stored.
+func (v *N3Verifier) scanGap(ctx context.Context, st *datastore.VerificationState, g *datastore.VerificationGap, limit uint64) error {
+	if g.ScanNext == 0 {
+		g.ScanNext = g.From
+	}
+	for g.ScanNext <= limit {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		to := min(limit, g.ScanNext+v.opts.Batch-1)
+		started := v.now()
+		r, b, err := v.scanner.Scan(ctx, g.ScanNext, to)
+		if err != nil {
+			return err
+		}
+		res, err := v.opStore.CommitVerificationScan(r, v.stale(b), g.ScanParent)
+		if err != nil {
+			return permanentIfConflict(err)
+		}
+		n := to - g.ScanNext + 1
+		if g.Kind == datastore.GapKnownBlock {
+			st.RefetchedBlocks += n
+		} else {
+			st.ScannedBlocks += n
+			st.ScanSeconds += v.now().Sub(started).Seconds()
+		}
+		st.Observations += uint64(len(b.Observations))
+		st.InsertedOps += uint64(res.InsertedOperations)
+		g.ScanNext, g.ScanParent = to+1, r.ToHash
+		v.step(st, "resolving", fmt.Sprintf("%s: scanned through %d of %d-%d", g.ID, to, g.From, g.To))
+		if g.Kind != datastore.GapKnownBlock {
+			if filled, err := v.filled(*g); err != nil || filled {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// filled reports that a gap's missing facts are now stored, where the
+// identity is fully known (token nonces need their pair: scanned to the end).
+func (v *N3Verifier) filled(g datastore.VerificationGap) (bool, error) {
+	id := g.Identity
+	if id.BridgeType == types.BridgeTypeToken && g.Kind == datastore.GapMissingNonce {
+		return false, nil
+	}
+	last := max(g.ToNonce, id.Nonce)
+	for k := id.Nonce; k <= last; k++ {
+		id.Nonce = k
+		if g.Kind == datastore.GapMissingNonce && id.Direction == types.DirectionDeposit {
+			if _, err := v.opStore.GetOperation(id.BridgeType, id.Direction, k); errors.Is(err, datastore.ErrNotFound) {
+				return false, nil
+			} else if err != nil {
+				return false, err
+			}
+			continue
+		}
+		l, err := v.opStore.GetLifecycle(id)
+		if errors.Is(err, datastore.ErrNotFound) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		switch g.Kind {
+		case datastore.GapClaim:
+			return l.Claim != nil, nil
+		case datastore.GapExecution:
+			return l.Execution != nil, nil
+		}
+		if l.Settlement == nil {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (v *N3Verifier) stale(b datastore.RecoveryBatch) datastore.RecoveryBatch {

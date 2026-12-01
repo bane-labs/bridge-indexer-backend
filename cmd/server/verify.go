@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -78,6 +79,10 @@ func (w *n3VerifyWorker) run(ctx context.Context, logger *slog.Logger) {
 				"scanned_blocks", st.ScannedBlocks, "blocks_per_sec", fmt.Sprintf("%.1f", st.BlocksPerSecond()))
 			return
 		}
+		if errors.As(err, new(indexer.PermanentError)) {
+			logger.Error("N3 verification failed permanently; fix the cause and restart", "error", err)
+			return
+		}
 		logger.Error("N3 verification failed; retrying", "error", err, "retry_in", backoff)
 		select {
 		case <-ctx.Done():
@@ -141,8 +146,8 @@ func newVerifyPreflightCommand() *cobra.Command {
 				return err
 			}
 			if p.BlocksPerSecond > 0 {
-				const located = 15_333_353 - 5_751_638 + 1
-				fmt.Printf("measured %.1f blocks/s with N3_VERIFY_CONCURRENCY=%d: 10,000 blocks take %s; a full scan of the %d located blocks would take %s\n",
+				const located = 15_333_353 - 5_751_638 + 1 // the production recovery's located range (#46)
+				fmt.Printf("measured %.1f blocks/s with N3_VERIFY_CONCURRENCY=%d: 10,000 blocks take %s; a full scan of the %d blocks located in 5,751,638-15,333,353 would take %s\n",
 					p.BlocksPerSecond, cfg.N3VerifyConcurrency, (time.Duration(10_000/p.BlocksPerSecond) * time.Second).Round(time.Second),
 					located, (time.Duration(float64(located)/p.BlocksPerSecond) * time.Second).Round(time.Minute))
 			}

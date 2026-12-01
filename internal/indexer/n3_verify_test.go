@@ -55,6 +55,8 @@ type fakeChain struct {
 	onScan    func(from, to uint64) error
 	advanceOn int // the height moves once after this many Height calls
 	calls     int
+	// onFindStorage runs once, during the first storage read.
+	onFindStorage func()
 }
 
 func (c *fakeChain) hash(h uint64) string {
@@ -93,6 +95,10 @@ func (c *fakeChain) Invoke(_ context.Context, contract util.Uint160, method stri
 }
 
 func (c *fakeChain) FindStorage(_ context.Context, _ util.Uint160, prefix []byte) ([]result.KeyValue, error) {
+	if c.onFindStorage != nil {
+		c.onFindStorage()
+		c.onFindStorage = nil
+	}
 	var out []result.KeyValue
 	for _, k := range c.storage[string(prefix)] {
 		out = append(out, result.KeyValue{Key: append(slices.Clone(prefix), k...)})
@@ -363,11 +369,13 @@ func TestN3VerifyBlockedOverBudget(t *testing.T) {
 		map[uint64]fakeBlock{vStart + 150: nativeDeposit(2, vStart+150)})
 	f.v.opts.BudgetBlocks = 100
 	st := f.run()
-	if st.Phase != "blocked" || len(st.Gaps) != 1 || st.Gaps[0].Status != datastore.GapOverBudget || st.ScannedBlocks != 0 {
+	g := st.Gaps[0]
+	if st.Phase != "blocked" || len(st.Gaps) != 1 || g.Status != datastore.GapOverBudget || st.ScannedBlocks != 100 || g.ScanNext != g.From+100 {
 		t.Fatalf("state: %+v", st)
 	}
-	if m := f.manifest(); m.Reconciliation != nil || len(m.UnverifiedRanges) != 1 {
-		t.Fatalf("manifest changed: %+v", m)
+	// The scanned part is verified; nothing is concluded.
+	if m := f.manifest(); m.Reconciliation != nil || !slices.Equal(m.UnverifiedRanges, []datastore.BlockRange{{From: vStart, To: g.From - 1}, {From: g.From + 100, To: vTarget}}) {
+		t.Fatalf("manifest: %+v", m)
 	}
 	if rs, _ := f.opStore.RecoveryStatus(chainN3); rs.Complete {
 		t.Fatal("complete with a gap")
@@ -409,18 +417,18 @@ func TestN3VerifyClaimsAndExecutions(t *testing.T) {
 }
 
 // Known-block gaps (stored settlement without its distribution) refetch
-// that one block, even without a budget; a contract nonce read while the
-// chain advanced is retried; an unresolved N3 claim blocks the conclusion.
+// that one block, even without a budget; reads that span a new block are
+// bounded by both heights; an unresolved N3 claim blocks the conclusion.
 func TestN3VerifyKnownBlockAndUnresolvedClaim(t *testing.T) {
 	relay := nativeRelay(1, vStart+30, datastore.FactDistribution)
 	f := newVerifyFixture(t, map[uint64]fakeBlock{vStart + 30: {obs: relay.obs[:1]}}, nil)
 	f.chain.blocks[vStart+30] = relay
-	f.chain.advanceOn = 2 // the first anchor read straddles a new block
+	f.chain.advanceOn = 2 // the first anchor reads span a new block
 	if err := f.store.SaveIndexerState(&types.IndexerState{Chain: chainN3, LastBlockHeight: vLive + 1}); err != nil {
 		t.Fatal(err)
 	}
 	st := f.run()
-	if st.Phase != "complete" || st.ScannedBlocks != 1 || f.chain.scans[0] != [2]uint64{vStart + 30, vStart + 30} || st.Anchor.Height != vLive+1 {
+	if st.Phase != "complete" || st.RefetchedBlocks != 1 || st.ScannedBlocks != 0 || f.chain.scans[0] != [2]uint64{vStart + 30, vStart + 30} || st.Anchor.Height != vLive+1 || st.Anchor.Through != vLive+1 {
 		t.Fatalf("state: %+v scans %v", st, f.chain.scans)
 	}
 
@@ -492,5 +500,78 @@ func TestN3VerifyPreflight(t *testing.T) {
 	}
 	if _, err := f.opStore.GetVerificationState(); !errors.Is(err, datastore.ErrNotFound) {
 		t.Fatal("preflight wrote verification state")
+	}
+}
+
+// The chain head moves every round: gaps keep their identity, first bound,
+// candidate attempt and scan cursor, so a gap the filter misses is scanned
+// once, resumes after an interruption, and the run ends.
+func TestN3VerifyAdvancingHead(t *testing.T) {
+	f := newVerifyFixture(t, map[uint64]fakeBlock{vStart + 10: nativeDeposit(1, vStart+10)},
+		map[uint64]fakeBlock{vStart + 150: nativeDeposit(2, vStart+150)})
+	f.chain.locator = true
+	delete(f.chain.blocks, vStart+150) // the filter does not list it; scans find it
+	f.v.opts.BudgetBlocks = 100_000
+	live := vLive
+	advance := func() {
+		f.chain.height++
+		live++
+		if err := f.store.SaveIndexerState(&types.IndexerState{Chain: chainN3, LastBlockHeight: live}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	f.chain.onScan = func(from, to uint64) error {
+		calls++
+		advance()
+		f.chain.blocks[vStart+150] = nativeDeposit(2, vStart+150)
+		if calls == 2 {
+			return errors.New("connection reset")
+		}
+		return nil
+	}
+	if _, err := f.v.Run(context.Background()); err == nil {
+		t.Fatal("interrupted run reported success")
+	}
+	advance()
+	st := f.run()
+	if st.Phase != "complete" || f.chain.fetches > 1 || st.Round > 4 {
+		t.Fatalf("state: %+v fetches %d", st, f.chain.fetches)
+	}
+	// The resumed scan started at the saved cursor, not at the bracket start.
+	if f.chain.scans[1][0] != f.chain.scans[0][1]+1 {
+		t.Fatalf("scans: %v", f.chain.scans)
+	}
+	// It stopped once nonce 2 was stored, not at the moving head.
+	if last := f.chain.scans[len(f.chain.scans)-1]; last[1] > vStart+150+f.v.opts.Batch {
+		t.Fatalf("scanned past the found nonce: %v", f.chain.scans)
+	}
+}
+
+// A claim stored after the storage read is not a contradiction.
+func TestN3VerifyLaterClaimIsNotContradiction(t *testing.T) {
+	f := newVerifyFixture(t, map[uint64]fakeBlock{vStart + 30: nativeRelay(1, vStart+30, datastore.FactClaimable)}, nil)
+	f.chain.storage[string([]byte{0x0b})] = [][]byte{{1}}
+	f.chain.height = vLive - 5
+	// Live indexing stores a claim at a block after the reads began.
+	f.chain.onFindStorage = func() {
+		if err := f.opStore.ApplyLifecycleObservations(nativeClaim(1, vLive).obs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := f.run(); st.Phase != "complete" || st.OpenClaimables != 1 {
+		t.Fatalf("state: %+v", st)
+	}
+}
+
+// The token claimable prefix is the stored key layout: 0x1b, then the N3
+// token's 20 bytes as the VM holds them (GAS, a known script hash).
+func TestClaimablePrefix(t *testing.T) {
+	p, err := claimablePrefix(datastore.OperationIdentity{BridgeType: types.BridgeTypeToken, DestinationToken: "d2a4cff31913016155e38e474a2c06d08be276cf"})
+	if err != nil || fmt.Sprintf("%x", p) != "1bcf76e28bd0062c4a478ee35561011319f3cfa4d2" {
+		t.Fatalf("%x %v", p, err)
+	}
+	if p, _ := claimablePrefix(datastore.OperationIdentity{BridgeType: types.BridgeTypeNative}); fmt.Sprintf("%x", p) != "0b" {
+		t.Fatalf("native: %x", p)
 	}
 }
