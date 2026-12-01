@@ -397,7 +397,7 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 					return nil, err
 				}
 				if class == arrivalVerified {
-					continue // arrived: any claim or execution is the recipient's, not the relayer's
+					continue // arrived: excluded from relay counts, whatever its claim or execution outcome
 				}
 				d := &b.Directions[dirIndex(op.Direction)].Relay
 				if now.Sub(op.Timestamp) <= after { // the stuck detector's boundary too
@@ -437,6 +437,23 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 
 	finish(h, !anyOpen)
 	return h, nil
+}
+
+// OperationPaused reports from the latest snapshot whether op's direction,
+// or its token pair, is confirmed paused: the pause policy health applies
+// to overdue relays (no issue). Unknown pause state counts as open.
+func (m *OperationalHealthMonitor) OperationPaused(op *types.BridgeOperation) bool {
+	s := m.Snapshot()
+	src, dst := chainsOf(op.Direction)
+	id := datastore.BuildInstanceID(string(op.BridgeType), src, dst, op.TokenContract, op.DestTokenContract)
+	for _, b := range s.Bridges {
+		if b.BridgeType != op.BridgeType || len(b.Directions) != 2 {
+			continue
+		}
+		d := b.Directions[dirIndex(op.Direction)]
+		return d.Paused != nil && *d.Paused || slices.Contains(d.PausedInstances, id)
+	}
+	return false
 }
 
 // IndexedToTip reports from the latest snapshot whether chain was indexed

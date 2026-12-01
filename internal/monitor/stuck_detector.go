@@ -46,7 +46,16 @@ type StuckDetector struct {
 	// indexedToTip, when set, tells whether a destination chain is indexed
 	// to its tip (OperationalHealthMonitor.IndexedToTip).
 	indexedToTip func(chain string) (current, known bool)
+	// paused, when set, tells whether an operation's direction or token
+	// pair is confirmed paused (OperationalHealthMonitor.OperationPaused).
+	paused func(op *types.BridgeOperation) bool
 }
+
+// SetPaused applies health's pause policy to alerts: a missing arrival on a
+// confirmed paused direction or token pair raises no health issue (the
+// pause may block arrival), so it is not alerted either. The operation
+// stays pending and alerts once the pause lifts, if it is still missing.
+func (d *StuckDetector) SetPaused(f func(op *types.BridgeOperation) bool) { d.paused = f }
 
 // SetIndexedToTip makes overdue operations wait while their destination
 // chain is not known to be indexed to its tip: their arrival may be in
@@ -100,10 +109,13 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 			d.logger.Error("Failed to classify overdue operation", "nonce", op.Nonce, "error", err)
 			continue
 		}
+		if class == arrivalMissing && d.paused != nil && d.paused(&op) {
+			continue // paused, as in health: checked again once the pause lifts
+		}
 		if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal && class != arrivalMissing {
-			// Executing an arrived message is the recipient's choice, so its
-			// legacy status stays pending, as before. Only an established
-			// missing arrival (a relay failure) is marked and alerted.
+			// An arrived message keeps its legacy pending status, as before.
+			// Only an established missing arrival (a relay failure) is
+			// marked and alerted.
 			continue
 		}
 		if class == arrivalUnverified && !atTip {
@@ -119,7 +131,7 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 		attrs := []any{"bridge_type", op.BridgeType, "direction", op.Direction, "nonce", op.Nonce, "age", now.Sub(op.Timestamp).String()}
 		switch class {
 		case arrivalVerified:
-			d.logger.Info("Overdue operation arrived; awaiting claim or execution", attrs...)
+			d.logger.Info("Overdue operation arrived; its claim or execution outcome is in operation history", attrs...)
 			continue
 		case arrivalUnverified:
 			d.logger.Warn("Overdue operation without arrival evidence; destination coverage is not proven, so missing arrival is not established", attrs...)
@@ -146,7 +158,7 @@ type arrivalClass int
 
 const (
 	arrivalMissing    arrivalClass = iota // no arrival, on a destination whose evidence is complete
-	arrivalVerified                       // arrived: awaiting a claim or execution at most
+	arrivalVerified                       // arrived: not a relay obligation
 	arrivalUnverified                     // no arrival evidence, but its absence is not established
 )
 
@@ -155,8 +167,8 @@ const (
 // claim or execution; missing arrival needs an operation with a lifecycle
 // identity and complete destination evidence (complete(dstChain): proven
 // coverage, indexed to the tip). Relay is owed for every bridge type and
-// direction, messages included; executing a message after it arrived is
-// up to its recipient and is not part of this classification.
+// direction, messages included; a claim or execution after arrival is not
+// part of this classification.
 func classifyOverdue(opStore *datastore.OperationStore, op *types.BridgeOperation, complete func(chain string) bool) (arrivalClass, error) {
 	l, identified, err := opStore.LifecycleForOperation(op)
 	if err != nil {

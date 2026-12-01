@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +111,7 @@ func TestRelayInFlightOverdueAndUnverified(t *testing.T) {
 	}
 }
 
-// Arrived token withdrawals awaiting a claim, or claimed, are no relay
+// Arrived token withdrawals, claimable or claimed, are no relay
 // obligation, whatever their legacy status.
 func TestRelayExcludesClaimableAndClaimedTokens(t *testing.T) {
 	f := newRelayFixture(t)
@@ -223,5 +224,56 @@ func TestRelayBoundaryTokensAndMessageDeposits(t *testing.T) {
 	}
 	if r := f.relay(h, messageIdx, types.DirectionDeposit); r != (types.RelayCounts{Awaiting: 1}) {
 		t.Fatalf("message deposit: %+v", r)
+	}
+}
+
+// Health and alerts apply the same pause policy: an overdue relay on a
+// paused direction or token pair is counted, raises no health issue and no
+// alert, and stays pending; once the pause lifts, both report it.
+func TestRelayPausedOverdueNotAlerted(t *testing.T) {
+	f := newRelayFixture(t)
+	f.stuck.SetPaused(f.m.OperationPaused)
+	f.proveCoverage("neo_n3", 2400)
+	f.flags["neo_x"][flagSending] = true // Neo X MessageBridge sending paused: message withdrawals paused
+	f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 4, 3*time.Hour, types.StatusPending)
+
+	h := f.eval()
+	expect(t, h, types.OperationalHealthy)
+	if r := f.relay(h, messageIdx, types.DirectionWithdrawal); r.Overdue != 1 {
+		t.Fatalf("paused overdue: %+v", r)
+	}
+	if err := f.stuck.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if op, _ := f.opStore.GetOperation(types.BridgeTypeMessage, types.DirectionWithdrawal, 4); len(f.alerts.alerts) != 0 || op.Status != types.StatusPending {
+		t.Fatalf("paused: %d alerts, status %s", len(f.alerts.alerts), op.Status)
+	}
+
+	f.flags["neo_x"][flagSending] = false
+	expect(t, f.eval(), types.OperationalDegraded, "operations_stuck")
+	if err := f.stuck.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.alerts.alerts) != 1 || f.alerts.alerts[0].Operation.Nonce != 4 {
+		t.Fatalf("after unpause: %+v", f.alerts.alerts)
+	}
+
+	// A paused token pair: the same, for that pair only.
+	g := newRelayFixture(t)
+	g.stuck.SetPaused(g.m.OperationPaused)
+	g.proveCoverage("neo_n3", 2400)
+	src, dst := "0xaa", "0xbb"
+	g.stateAt(types.BridgeTypeToken, types.DirectionWithdrawal, &src, &dst, 1, 0, "0x01", "0x00", 1100, 0)
+	g.flags["neo_n3"][tokenFlag(dst)] = true
+	g.op(types.BridgeTypeToken, types.DirectionWithdrawal, 1, 3*time.Hour, types.StatusPending, src, dst)
+	h = g.eval()
+	if r := g.relay(h, tokenIdx, types.DirectionWithdrawal); r.Overdue != 1 || slices.ContainsFunc(h.Issues, func(i types.HealthIssue) bool { return i.Code == "operations_stuck" }) {
+		t.Fatalf("paused pair: %+v %v", r, codes(h))
+	}
+	if err := g.stuck.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.alerts.alerts) != 0 {
+		t.Fatalf("paused pair alerted: %+v", g.alerts.alerts)
 	}
 }
