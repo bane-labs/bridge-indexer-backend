@@ -54,6 +54,13 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 				if err := n3ReceivedState(txn, obs); err != nil {
 					return err
 				}
+				if final, err := arrivalCompletes(txn, obs); err != nil {
+					return err
+				} else if final {
+					if err := n3LegacyCompletion(txn, obs); err != nil {
+						return err
+					}
+				}
 			}
 			if obs.Fact == FactDistribution || obs.Fact == FactClaim || obs.Fact == FactExecution {
 				if err := n3LegacyCompletion(txn, obs); err != nil {

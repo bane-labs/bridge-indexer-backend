@@ -198,7 +198,9 @@ func TestNeoX_MessageSend(t *testing.T) {
 	}
 }
 
-func TestNeoX_MessageSend_storeOnlyCompleted(t *testing.T) {
+// A store-only message never executes, but its relay is still owed: it stays
+// pending until its N3 arrival completes it.
+func TestNeoX_MessageSend_storeOnlyPendingUntilArrival(t *testing.T) {
 	proc, _ := newTestNeoXProcessor(t)
 	sender := common.HexToAddress("0x1111111111111111111111111111111111111111")
 	meta := common.LeftPadBytes(new(big.Int).SetUint64(1).Bytes(), 32) // STORE_ONLY
@@ -213,14 +215,14 @@ func TestNeoX_MessageSend_storeOnlyCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
-	if op == nil || op.Status != types.StatusCompleted {
-		t.Fatalf("expected completed store_only, got %+v", op)
+	if op == nil || op.Status != types.StatusPending {
+		t.Fatalf("expected pending store_only, got %+v", op)
 	}
 	if op.AMBMessageType == nil || *op.AMBMessageType != types.AMBMessageTypeStoreOnly {
 		t.Fatalf("amb type: %v", op.AMBMessageType)
 	}
-	if op.CompletionTimestamp == nil || !op.CompletionTimestamp.Equal(bt) {
-		t.Fatal("expected completion timestamp set at source")
+	if op.CompletionTimestamp != nil || op.DestTxHash != nil {
+		t.Fatal("completion set at source")
 	}
 }
 

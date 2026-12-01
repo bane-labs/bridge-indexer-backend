@@ -183,7 +183,11 @@ func applyRecoveredBatch(txn *badger.Txn, r RecoveryRange, b RecoveryBatch, resu
 		}
 	}
 	for _, o := range b.Observations {
-		if completesLegacy(o) {
+		final, err := arrivalCompletes(txn, o)
+		if err != nil {
+			return nil, err
+		}
+		if completesLegacy(o) || final {
 			done, err := legacyCompleteFrom(txn, o)
 			if err != nil {
 				return nil, err
@@ -290,7 +294,8 @@ func validateRecoveryBatch(r RecoveryRange, b RecoveryBatch) error {
 // in live indexing: N3 distribution, claim and execution (withdrawals); Neo X
 // deposit, claimable and claim events (native and token deposits). Message
 // deposits complete on a root update's own nonce only, which is passed as
-// RecoveryBatch.LegacyCompletions. Settlement alone never completes.
+// RecoveryBatch.LegacyCompletions. Settlement alone completes only a Neo X to
+// N3 store-only or result message (arrivalCompletes), which never executes.
 func completesLegacy(o LifecycleObservation) bool {
 	switch o.Identity.Direction {
 	case types.DirectionWithdrawal:
@@ -394,7 +399,7 @@ func completeInsertedFromLifecycle(txn *badger.Txn, op *types.BridgeOperation) (
 		e    *LifecycleEvidence
 	}{{FactSettlement, l.Settlement}, {FactDistribution, l.Distribution}, {FactClaimable, l.Claimable}, {FactClaim, l.Claim}, {FactExecution, l.Execution}} {
 		o := LifecycleObservation{Identity: id, Fact: c.fact}
-		if c.e == nil || !completesLegacy(o) {
+		if c.e == nil || !completesLegacy(o) && !(c.fact == FactSettlement && arrivalIsFinal(op)) {
 			continue
 		}
 		o.Evidence = *c.e
