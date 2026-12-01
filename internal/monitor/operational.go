@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,18 +38,24 @@ var healthChains = []string{"neo_n3", "neo_x"}
 
 var healthBridgeTypes = []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken, types.BridgeTypeMessage}
 
+// ChainObserver reads one chain through its RPC clients on each scheduled
+// check: its tip and its bridge pause flags.
+type ChainObserver struct {
+	Tip    ChainTip
+	Pauses PauseReader
+}
+
 // OperationalHealthMonitor evaluates operational health on a schedule and
 // serves the latest snapshot (GET /health).
 type OperationalHealthMonitor struct {
-	store   *datastore.Store
-	opStore *datastore.OperationStore
-	sync    *SyncComputer
-	pause   *PauseDetector
-	tips    map[string]ChainTip
-	cfg     OperationalHealthConfig
-	logger  *slog.Logger
-	now     func() time.Time
-	started time.Time
+	store    *datastore.Store
+	opStore  *datastore.OperationStore
+	sync     *SyncComputer
+	observer map[string]ChainObserver
+	cfg      OperationalHealthConfig
+	logger   *slog.Logger
+	now      func() time.Time
+	started  time.Time
 
 	mu       sync.RWMutex
 	snapshot *types.OperationalHealth
@@ -56,11 +64,17 @@ type OperationalHealthMonitor struct {
 	evalMu sync.Mutex
 	chains map[string]*chainTrack
 	relay  map[string]relayTrack
+	// Instances whose destination was ahead at the previous evaluation.
+	ahead map[string]bool
 }
 
 type chainTrack struct {
-	height       uint64
-	seen         bool
+	height uint64
+	seen   bool
+	// The indexed height first seen by this process: live indexing is
+	// contiguous from it, so evidence above it is complete up to the
+	// current checkpoint.
+	liveFrom     uint64
 	progressAt   time.Time
 	behindSince  *time.Time // first evaluation with the tip more than tipLagBlocks ahead
 	failingSince *time.Time
@@ -71,10 +85,10 @@ type relayTrack struct {
 	dstNonce uint64
 }
 
-func NewOperationalHealthMonitor(store *datastore.Store, opStore *datastore.OperationStore, sync *SyncComputer, pause *PauseDetector,
-	tips map[string]ChainTip, cfg OperationalHealthConfig, logger *slog.Logger) *OperationalHealthMonitor {
-	return &OperationalHealthMonitor{store: store, opStore: opStore, sync: sync, pause: pause, tips: tips, cfg: cfg, logger: logger,
-		now: time.Now, started: time.Now(), chains: map[string]*chainTrack{}, relay: map[string]relayTrack{}}
+func NewOperationalHealthMonitor(store *datastore.Store, opStore *datastore.OperationStore, sync *SyncComputer,
+	observer map[string]ChainObserver, cfg OperationalHealthConfig, logger *slog.Logger) *OperationalHealthMonitor {
+	return &OperationalHealthMonitor{store: store, opStore: opStore, sync: sync, observer: observer, cfg: cfg, logger: logger,
+		now: time.Now, started: time.Now(), chains: map[string]*chainTrack{}, relay: map[string]relayTrack{}, ahead: map[string]bool{}}
 }
 
 // Run evaluates immediately and then on every interval until ctx ends.
@@ -169,8 +183,34 @@ func chainsOf(dir types.Direction) (string, string) {
 
 func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) (*types.OperationalHealth, error) {
 	h := &types.OperationalHealth{APIVersion: "v1", Issues: []types.HealthIssue{}, Chains: map[string]types.ChainHealth{}}
+	add := func(affects bool, issue types.HealthIssue) {
+		if affects {
+			h.Issues = append(h.Issues, issue)
+		}
+	}
 
-	// Pause state: a direction is open unless a pause was observed for it.
+	// Stored directional state, reusing the per-instance classification.
+	rows, err := m.sync.ComputeAll()
+	if err != nil {
+		return nil, err
+	}
+	rows = withOperatedInstances(rows)
+	tokens := map[string][]string{}
+	for _, r := range rows {
+		if r.SrcToken != nil && r.DstToken != nil {
+			tokens[r.SrcChain] = append(tokens[r.SrcChain], *r.SrcToken)
+			tokens[r.DstChain] = append(tokens[r.DstChain], *r.DstToken)
+		}
+	}
+
+	// Chain observations, each chain independently and concurrently.
+	obs := m.observe(ctx, tokens)
+
+	// Pause state of every direction from both chains' flags.
+	pauses := map[string]map[string]bool{}
+	for chain, o := range obs {
+		pauses[chain] = o.pauses
+	}
 	open := map[types.BridgeType]map[types.Direction]bool{}
 	anyOpen := false
 	for _, bt := range healthBridgeTypes {
@@ -178,23 +218,45 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		open[bt] = map[types.Direction]bool{}
 		for _, dir := range []types.Direction{types.DirectionDeposit, types.DirectionWithdrawal} {
 			src, dst := chainsOf(dir)
-			p := m.pause.Paused(bt, dir)
-			b.Directions = append(b.Directions, types.DirectionHealth{SrcChain: src, DstChain: dst, Paused: p})
+			p, by, unavailable := resolvePause(directionPauseFlags(bt, dir, nil, nil), pauses)
+			b.Directions = append(b.Directions, types.DirectionHealth{SrcChain: src, DstChain: dst, Paused: p, PausedBy: by, PauseUnavailable: unavailable})
 			open[bt][dir] = p == nil || !*p
 			anyOpen = anyOpen || open[bt][dir]
 		}
 		h.Bridges = append(h.Bridges, b)
 	}
-	add := func(affects bool, issue types.HealthIssue) {
-		if affects {
-			h.Issues = append(h.Issues, issue)
+	for bt, dirs := range open {
+		for dir, isOpen := range dirs {
+			if d := h.Bridges[slices.Index(healthBridgeTypes, bt)].Directions; isOpen && d[dirIndex(dir)].Paused == nil {
+				add(true, types.HealthIssue{Code: "pause_unavailable", Severity: "unknown", BridgeType: bt, Direction: dir,
+					Message: fmt.Sprintf("The %s %s pause state could not be read (%s).", bt, dir, strings.Join(d[dirIndex(dir)].PauseUnavailable, ", "))})
+			}
 		}
+	}
+	// A token pair is open unless its own direction or one of its pair flags is paused.
+	instanceOpen := func(bt types.BridgeType, dir types.Direction, id string, srcToken, dstToken *string) (bool, *types.HealthIssue) {
+		if !open[bt][dir] || bt != types.BridgeTypeToken || srcToken == nil || dstToken == nil {
+			return open[bt][dir], nil
+		}
+		p, _, unavailable := resolvePause(directionPauseFlags(bt, dir, srcToken, dstToken), pauses)
+		if p != nil && *p {
+			d := &h.Bridges[slices.Index(healthBridgeTypes, bt)].Directions[dirIndex(dir)]
+			if !slices.Contains(d.PausedInstances, id) {
+				d.PausedInstances = append(d.PausedInstances, id)
+			}
+			return false, nil
+		}
+		if p == nil && h.Bridges[slices.Index(healthBridgeTypes, bt)].Directions[dirIndex(dir)].Paused != nil {
+			return true, &types.HealthIssue{Code: "pause_unavailable", Severity: "unknown", BridgeType: bt, Direction: dir, InstanceID: id,
+				Message: "The token pair pause state could not be read (" + strings.Join(unavailable, ", ") + ")."}
+		}
+		return true, nil
 	}
 
 	// Chains: every direction depends on both chains.
 	indexing := map[string]string{}
 	for _, chain := range healthChains {
-		c, issues, err := m.chain(ctx, chain, now)
+		c, issues, err := m.chain(chain, obs[chain], now)
 		if err != nil {
 			return nil, err
 		}
@@ -205,43 +267,62 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		}
 	}
 
-	// Absent destination evidence proves nothing without proven coverage.
+	// Absent evidence proves nothing without proven coverage (#46).
 	proven := map[string]bool{}
 	for _, chain := range healthChains {
 		c, err := m.opStore.DestinationCoverage(chain)
 		if err != nil {
-			return nil, err
+			add(anyOpen, types.HealthIssue{Code: "coverage_unavailable", Severity: "unknown", Chain: chain, Message: "History coverage could not be read: " + err.Error()})
+			continue
 		}
 		proven[chain] = c.Proven
 	}
-
-	// Directional sync, reusing the per-instance classification.
-	rows, err := m.sync.ComputeAll()
-	if err != nil {
-		return nil, err
+	// complete: evidence on chain after block is complete through its tip,
+	// so a later event there would have been observed. It needs indexing at
+	// the tip and either proven coverage or a block that live indexing
+	// reached contiguously in this process.
+	complete := func(chain string, block *uint64) bool {
+		t := m.chains[chain]
+		return indexing[chain] == "current" && (proven[chain] || block != nil && t != nil && t.seen && *block > t.liveFrom)
 	}
-	rows = withOperatedInstances(rows)
+
 	h.Sync = rollup(rows)
-	seen := map[string]bool{}
+	seenRelay, ahead := map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
 		dir := directionOf(r.SrcChain)
-		isOpen := open[r.BridgeType][dir]
+		isOpen, pauseIssue := instanceOpen(r.BridgeType, dir, r.ID, r.SrcToken, r.DstToken)
+		if pauseIssue != nil {
+			add(true, *pauseIssue)
+		}
 		issue := types.HealthIssue{BridgeType: r.BridgeType, Direction: dir, InstanceID: r.ID}
 		switch {
 		case r.Status == types.DirectionalSyncStatusRootMismatch:
+			// Both roots were observed for the same nonce.
 			issue.Code, issue.Severity, issue.Message = "root_mismatch", "critical", "Source and destination roots differ at the same nonce."
 			add(isOpen, issue)
 		case r.Reason == types.DirectionalSyncReasonInvariantViolation:
-			issue.Code, issue.Severity, issue.Message = "destination_ahead", "critical", "The destination nonce is ahead of the source nonce."
+			// Verified only when a source request at the destination's nonce
+			// would have been observed, on two consecutive checks (a request
+			// in the latest unindexed source block can be relayed already).
+			ahead[r.ID] = true
+			if complete(r.SrcChain, r.SrcBlockNumber) && m.ahead[r.ID] {
+				issue.Code, issue.Severity, issue.Message = "destination_ahead", "critical", "The destination nonce is ahead of the source nonce, and source evidence is complete."
+			} else {
+				issue.Code, issue.Severity, issue.Message = "destination_ahead_unverified", "unknown",
+					"The destination nonce is ahead of the observed source nonce; the source observation may be stale or its history incomplete."
+			}
 			add(isOpen, issue)
 		case r.Reason == types.DirectionalSyncReasonMissingState:
 			issue.Code, issue.Severity, issue.Message = "sync_state_missing", "unknown", "Source or destination state of this direction has not been observed."
 			add(isOpen, issue)
 		case r.Status == types.DirectionalSyncStatusSourceAhead:
-			seen[r.ID] = true
+			// Relay delay: no destination progress for the relay window while
+			// the source stays ahead. It does not prove that every
+			// operation below the destination nonce arrived.
+			seenRelay[r.ID] = true
 			t, ok := m.relay[r.ID]
 			if !ok || t.dstNonce != *r.DstNonce {
-				t = relayTrack{since: now, dstNonce: *r.DstNonce} // first seen, or the relay advanced
+				t = relayTrack{since: now, dstNonce: *r.DstNonce} // first seen, or the destination advanced
 				m.relay[r.ID] = t
 			}
 			if now.Sub(t.since) <= m.cfg.RelayWindow {
@@ -249,23 +330,23 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 			}
 			since := t.since
 			issue.Since = &since
-			switch {
-			case indexing[r.DstChain] != "current":
-				issue.Code, issue.Severity, issue.Message = "relay_assessment_unavailable", "unknown", "The source nonce is ahead, but the destination chain is not indexed to its tip."
-			case !proven[r.DstChain]:
-				// The latest relay may lie in a destination range that was never indexed or only located (#46).
-				issue.Code, issue.Severity, issue.Message = "relay_assessment_unavailable", "unknown", "The source nonce is ahead, but destination history coverage is not proven."
-			default:
-				issue.Code, issue.Severity, issue.Message = "relay_delayed", "warning", "The source nonce has stayed ahead of the destination past the relay window."
+			if complete(r.DstChain, r.DstBlockNumber) {
+				issue.Code, issue.Severity, issue.Message = "relay_delayed", "warning", "The destination nonce has not advanced for the relay window while the source nonce is ahead."
+			} else {
+				// A later relay may lie in destination blocks that were never
+				// indexed or only located, or not yet indexed.
+				issue.Code, issue.Severity, issue.Message = "relay_assessment_unavailable", "unknown",
+					"The source nonce is ahead, but the destination observation is not complete through its tip."
 			}
 			add(isOpen, issue)
 		}
 	}
 	for id := range m.relay {
-		if !seen[id] {
+		if !seenRelay[id] {
 			delete(m.relay, id)
 		}
 	}
+	m.ahead = ahead
 
 	// Operations.
 	for i := range h.Bridges {
@@ -275,64 +356,99 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		if b.Pending, err = m.opStore.CountOperations(datastore.OperationFilter{BridgeType: &bt, Status: &pending}); err != nil {
 			return nil, err
 		}
-		stuck, unverified, err := m.stuck(bt, proven)
+		status := types.StatusStuck
+		ops, _, err := m.opStore.ListOperations(datastore.OperationFilter{BridgeType: &bt, Status: &status})
 		if err != nil {
 			return nil, err
+		}
+		stuck, unverified := map[types.Direction]int{}, map[types.Direction]int{}
+		affecting, affectingUnverified := map[types.Direction]int{}, map[types.Direction]int{}
+		for j := range ops {
+			op := &ops[j]
+			class, err := classifyOverdue(m.opStore, op, func(dst string) bool { return proven[dst] && indexing[dst] == "current" })
+			if err != nil {
+				return nil, err
+			}
+			src, dst := chainsOf(op.Direction)
+			isOpen, _ := instanceOpen(bt, op.Direction, datastore.BuildInstanceID(string(bt), src, dst, op.TokenContract, op.DestTokenContract), op.TokenContract, op.DestTokenContract)
+			switch class {
+			case arrivalMissing:
+				stuck[op.Direction]++
+				if isOpen {
+					affecting[op.Direction]++
+				}
+			case arrivalUnverified:
+				unverified[op.Direction]++
+				if isOpen {
+					affectingUnverified[op.Direction]++
+				}
+			}
 		}
 		for _, dir := range []types.Direction{types.DirectionDeposit, types.DirectionWithdrawal} {
 			b.Stuck += stuck[dir]
 			b.StuckUnverified += unverified[dir]
-			if n := stuck[dir]; n > 0 {
-				add(open[bt][dir], types.HealthIssue{Code: "operations_stuck", Severity: "warning", BridgeType: bt, Direction: dir,
+			if n := affecting[dir]; n > 0 {
+				add(true, types.HealthIssue{Code: "operations_stuck", Severity: "warning", BridgeType: bt, Direction: dir,
 					Message: fmt.Sprintf("%d %s %s operations exceeded the stuck threshold without arriving.", n, bt, dir)})
 			}
-			if n := unverified[dir]; n > 0 {
-				add(open[bt][dir], types.HealthIssue{Code: "stuck_unverified", Severity: "unknown", BridgeType: bt, Direction: dir,
-					Message: fmt.Sprintf("%d %s %s operations exceeded the stuck threshold without arrival evidence; destination coverage is not proven, so relay delay cannot be assessed.", n, bt, dir)})
+			if n := affectingUnverified[dir]; n > 0 {
+				add(true, types.HealthIssue{Code: "stuck_unverified", Severity: "unknown", BridgeType: bt, Direction: dir,
+					Message: fmt.Sprintf("%d %s %s operations exceeded the stuck threshold without arrival evidence; destination evidence is not complete, so missing arrival is not established.", n, bt, dir)})
 			}
 		}
 	}
 
-	allPaused := !anyOpen
-	finish(h, allPaused)
+	finish(h, !anyOpen)
 	return h, nil
 }
 
-// stuck classifies legacy stuck operations of bt by direction. Arrival
-// evidence means the operation awaits a claim or execution and is not
-// stuck; without it, the absence of arrival counts only where destination
-// coverage is proven.
-func (m *OperationalHealthMonitor) stuck(bt types.BridgeType, proven map[string]bool) (map[types.Direction]int, map[types.Direction]int, error) {
-	status := types.StatusStuck
-	ops, _, err := m.opStore.ListOperations(datastore.OperationFilter{BridgeType: &bt, Status: &status})
-	if err != nil {
-		return nil, nil, err
+func dirIndex(dir types.Direction) int {
+	if dir == types.DirectionWithdrawal {
+		return 1
 	}
-	stuck, unverified := map[types.Direction]int{}, map[types.Direction]int{}
-	for i := range ops {
-		op := &ops[i]
-		// Existing stuck rule: message withdrawals execute at the recipient's discretion.
-		if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal {
-			continue
-		}
-		l, identified, err := m.opStore.LifecycleForOperation(op)
-		if err != nil {
-			return nil, nil, err
-		}
-		if l != nil && l.Settlement != nil {
-			continue
-		}
-		_, dst := chainsOf(op.Direction)
-		if proven[dst] && identified {
-			stuck[op.Direction]++
-		} else {
-			unverified[op.Direction]++
-		}
-	}
-	return stuck, unverified, nil
+	return 0
 }
 
-func (m *OperationalHealthMonitor) chain(ctx context.Context, chain string, now time.Time) (types.ChainHealth, []types.HealthIssue, error) {
+type chainObservation struct {
+	tip    uint64
+	tipErr error
+	pauses map[string]bool
+}
+
+// observe reads each chain's tip and pause flags concurrently; a failure
+// on one chain leaves the other's observations intact.
+func (m *OperationalHealthMonitor) observe(ctx context.Context, tokens map[string][]string) map[string]*chainObservation {
+	out := map[string]*chainObservation{}
+	var wg sync.WaitGroup
+	for _, chain := range healthChains {
+		o := &chainObservation{pauses: map[string]bool{}}
+		out[chain] = o
+		ob := m.observer[chain]
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			c, cancel := context.WithTimeout(ctx, min(m.cfg.Interval, 15*time.Second))
+			defer cancel()
+			if ob.Tip == nil {
+				o.tipErr = errors.New("no tip reader")
+				return
+			}
+			o.tip, o.tipErr = ob.Tip(c)
+		}()
+		go func() {
+			defer wg.Done()
+			c, cancel := context.WithTimeout(ctx, min(m.cfg.Interval, 15*time.Second))
+			defer cancel()
+			if ob.Pauses != nil {
+				o.pauses = ob.Pauses(c, tokens[chain])
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+func (m *OperationalHealthMonitor) chain(chain string, o *chainObservation, now time.Time) (types.ChainHealth, []types.HealthIssue, error) {
 	t := m.chains[chain]
 	if t == nil {
 		t = &chainTrack{}
@@ -343,11 +459,8 @@ func (m *OperationalHealthMonitor) chain(ctx context.Context, chain string, now 
 	name := map[string]string{"neo_n3": "Neo N3", "neo_x": "Neo X"}[chain]
 
 	var tip *uint64
-	tipCtx, cancel := context.WithTimeout(ctx, min(m.cfg.Interval, 15*time.Second))
-	height, err := m.tips[chain](tipCtx)
-	cancel()
-	if err == nil {
-		tip, t.failingSince = &height, nil
+	if o.tipErr == nil {
+		tip, t.failingSince = &o.tip, nil
 	} else {
 		c.RPCStatus = "unreachable"
 		if t.failingSince == nil {
@@ -371,6 +484,9 @@ func (m *OperationalHealthMonitor) chain(ctx context.Context, chain string, now 
 	}
 	if err != nil {
 		return c, nil, err
+	}
+	if !t.seen {
+		t.liveFrom = state.LastBlockHeight
 	}
 	if !t.seen || state.LastBlockHeight != t.height {
 		t.seen, t.height, t.progressAt = true, state.LastBlockHeight, state.UpdatedAt

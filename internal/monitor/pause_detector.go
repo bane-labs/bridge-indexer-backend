@@ -22,9 +22,6 @@ type PauseDetector struct {
 	state  PauseState
 	mu     sync.RWMutex
 	logger *slog.Logger
-	// observed marks the bridge directions whose pause state was set by an
-	// observed event since start; the others are unknown, not open.
-	observed map[types.BridgeType]map[types.Direction]bool
 }
 
 func NewPauseDetector(store *datastore.Store, logger *slog.Logger) *PauseDetector {
@@ -34,7 +31,6 @@ func NewPauseDetector(store *datastore.Store, logger *slog.Logger) *PauseDetecto
 func (d *PauseDetector) UpdatePause(bridgeType types.BridgeType, paused bool, scope string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.markObserved(bridgeType, scope)
 
 	switch scope {
 	case "all":
@@ -92,50 +88,6 @@ func (d *PauseDetector) UpdatePause(bridgeType types.BridgeType, paused bool, sc
 	}
 }
 
-func (d *PauseDetector) markObserved(bridgeType types.BridgeType, scope string) {
-	if d.observed == nil {
-		d.observed = map[types.BridgeType]map[types.Direction]bool{}
-	}
-	bts := []types.BridgeType{bridgeType}
-	if bridgeType == "" {
-		bts = []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken}
-	}
-	var dirs []types.Direction
-	switch scope {
-	case "all":
-		dirs = []types.Direction{types.DirectionDeposit, types.DirectionWithdrawal}
-	case "deposits", "executing":
-		dirs = []types.Direction{types.DirectionDeposit}
-	case "withdrawals", "sending":
-		dirs = []types.Direction{types.DirectionWithdrawal}
-	}
-	for _, bt := range bts {
-		if d.observed[bt] == nil {
-			d.observed[bt] = map[types.Direction]bool{}
-		}
-		for _, dir := range dirs {
-			d.observed[bt][dir] = true
-		}
-	}
-}
-
-// Paused returns the observed pause state of a bridge direction, or nil
-// when no pause event for it has been observed since start (unknown).
-func (d *PauseDetector) Paused(bt types.BridgeType, dir types.Direction) *bool {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	if !d.observed[bt][dir] {
-		return nil
-	}
-	var p bool
-	if dir == types.DirectionDeposit {
-		p = d.isDepositsPausedLocked(bt)
-	} else {
-		p = d.isWithdrawalsPausedLocked(bt)
-	}
-	return &p
-}
-
 func (d *PauseDetector) GetPauseState() PauseState {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -145,10 +97,7 @@ func (d *PauseDetector) GetPauseState() PauseState {
 func (d *PauseDetector) IsDepositsPaused(bt types.BridgeType) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.isDepositsPausedLocked(bt)
-}
 
-func (d *PauseDetector) isDepositsPausedLocked(bt types.BridgeType) bool {
 	switch bt {
 	case types.BridgeTypeNative:
 		return d.state.NativeDepositsPaused
@@ -163,10 +112,7 @@ func (d *PauseDetector) isDepositsPausedLocked(bt types.BridgeType) bool {
 func (d *PauseDetector) IsWithdrawalsPaused(bt types.BridgeType) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.isWithdrawalsPausedLocked(bt)
-}
 
-func (d *PauseDetector) isWithdrawalsPausedLocked(bt types.BridgeType) bool {
 	switch bt {
 	case types.BridgeTypeNative:
 		return d.state.NativeWithdrawalsPaused

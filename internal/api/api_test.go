@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,14 +76,21 @@ func TestGetHealth(t *testing.T) {
 	}
 	legacy(start)
 
-	// Synthetic chain tips; the snapshot is evaluated outside the request.
-	tip := func(context.Context) (uint64, error) { return 0, nil }
+	// Synthetic chain tips, no pause reader; the snapshot is evaluated
+	// outside the request, and requests make no RPC calls.
+	var rpcCalls atomic.Int32
+	tip := func(context.Context) (uint64, error) { rpcCalls.Add(1); return 0, nil }
 	m := monitor.NewOperationalHealthMonitor(h.store, h.opStore, monitor.NewSyncComputer(datastore.NewBridgeStateStore(h.store), nil),
-		monitor.NewPauseDetector(h.store, nil), map[string]monitor.ChainTip{"neo_n3": tip, "neo_x": tip},
+		map[string]monitor.ChainObserver{"neo_n3": {Tip: tip}, "neo_x": {Tip: tip}},
 		monitor.OperationalHealthConfig{Interval: time.Second, RPCFailureWindow: time.Minute, StallWindow: time.Minute, RelayWindow: time.Minute}, nil)
 	m.Evaluate(context.Background())
 	h.SetOperationalHealth(m)
+	calls := rpcCalls.Load()
 	got := get()
+	get()
+	if rpcCalls.Load() != calls {
+		t.Fatal("a request made RPC calls")
+	}
 	if got["checkedAt"] == nil || got["overallStatus"] != "unknown" || got["issueCount"].(float64) < 1 {
 		t.Fatalf("evaluated: %v", got)
 	}
@@ -97,7 +105,7 @@ func TestGetHealth(t *testing.T) {
 	}
 	bridge := got["bridges"].([]any)[0].(map[string]any)
 	direction := bridge["directions"].([]any)[0].(map[string]any)
-	if p, ok := direction["paused"]; !ok || p != nil || bridge["bridgeType"] != "native" || bridge["pending"] != float64(0) {
+	if p, ok := direction["paused"]; !ok || p != nil || direction["pauseUnavailable"] == nil || bridge["bridgeType"] != "native" || bridge["pending"] != float64(0) {
 		t.Fatalf("bridge: %v", bridge)
 	}
 	counts := got["sync"].(map[string]any)["counts"].(map[string]any)

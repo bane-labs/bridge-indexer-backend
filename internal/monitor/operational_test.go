@@ -21,24 +21,48 @@ type healthFixture struct {
 	store   *datastore.Store
 	opStore *datastore.OperationStore
 	states  *datastore.BridgeStateStore
-	pause   *PauseDetector
 	m       *OperationalHealthMonitor
 	clock   time.Time
 	tips    map[string]uint64
 	tipErr  map[string]error
+	// Contract pause flags per chain; token flags not listed read unpaused.
+	flags     map[string]map[string]bool
+	pauseDown map[string]bool // every flag of the chain unreadable
+	tokenDown map[string]bool // token flags of the chain unreadable
 }
 
 var t0 = time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
 
 func newHealthFixture(t *testing.T) *healthFixture {
 	store, opStore := newTestStore(t)
-	f := &healthFixture{t: t, store: store, opStore: opStore, states: datastore.NewBridgeStateStore(store), pause: NewPauseDetector(store, nil),
-		clock: t0, tips: map[string]uint64{"neo_n3": 2400, "neo_x": 1200}, tipErr: map[string]error{}}
-	tip := func(chain string) ChainTip {
-		return func(context.Context) (uint64, error) { return f.tips[chain], f.tipErr[chain] }
+	f := &healthFixture{t: t, store: store, opStore: opStore, states: datastore.NewBridgeStateStore(store),
+		clock: t0, tips: map[string]uint64{"neo_n3": 2400, "neo_x": 1200}, tipErr: map[string]error{},
+		flags: map[string]map[string]bool{
+			"neo_n3": {flagBridge: false, flagDeposits: false, flagNative: false, flagMessage: false, flagSending: false},
+			"neo_x":  {flagBridge: false, flagWithdrawals: false, flagNative: false, flagMessage: false, flagSending: false},
+		}, pauseDown: map[string]bool{}, tokenDown: map[string]bool{}}
+	observer := func(chain string) ChainObserver {
+		return ChainObserver{
+			Tip: func(context.Context) (uint64, error) { return f.tips[chain], f.tipErr[chain] },
+			Pauses: func(_ context.Context, tokens []string) map[string]bool {
+				out := map[string]bool{}
+				if f.pauseDown[chain] {
+					return out
+				}
+				for k, v := range f.flags[chain] {
+					out[k] = v
+				}
+				for _, tok := range tokens {
+					if _, ok := out[tokenFlag(tok)]; !ok && !f.tokenDown[chain] {
+						out[tokenFlag(tok)] = false
+					}
+				}
+				return out
+			},
+		}
 	}
-	f.m = NewOperationalHealthMonitor(store, opStore, NewSyncComputer(f.states, nil), f.pause,
-		map[string]ChainTip{"neo_n3": tip("neo_n3"), "neo_x": tip("neo_x")},
+	f.m = NewOperationalHealthMonitor(store, opStore, NewSyncComputer(f.states, nil),
+		map[string]ChainObserver{"neo_n3": observer("neo_n3"), "neo_x": observer("neo_x")},
 		OperationalHealthConfig{Interval: 30 * time.Second, RPCFailureWindow: 2 * time.Minute, StallWindow: 5 * time.Minute, RelayWindow: 30 * time.Minute}, nil)
 	f.m.now = func() time.Time { return f.clock }
 	f.m.started = t0.Add(-time.Hour)
@@ -61,10 +85,16 @@ func (f *healthFixture) indexed(chain string, height uint64, at time.Time) {
 
 func (f *healthFixture) state(bt types.BridgeType, dir types.Direction, srcToken, dstToken *string, src, dst uint64, srcRoot, dstRoot string) string {
 	f.t.Helper()
+	return f.stateAt(bt, dir, srcToken, dstToken, src, dst, srcRoot, dstRoot, 0, 0)
+}
+
+// stateAt also sets the source and destination observation blocks.
+func (f *healthFixture) stateAt(bt types.BridgeType, dir types.Direction, srcToken, dstToken *string, src, dst uint64, srcRoot, dstRoot string, srcBlock, dstBlock uint64) string {
+	f.t.Helper()
 	s, d := chainsOf(dir)
 	id := datastore.BuildInstanceID(string(bt), s, d, srcToken, dstToken)
 	if err := f.states.SaveBridgeState(&types.DirectionalBridgeState{InstanceID: id, BridgeType: bt, SrcChain: s, DstChain: d, SrcToken: srcToken, DstToken: dstToken,
-		SourceState: &types.ChainState{Nonce: src, Root: &srcRoot}, DestState: &types.ChainState{Nonce: dst, Root: &dstRoot}}); err != nil {
+		SourceState: &types.ChainState{Nonce: src, Root: &srcRoot, BlockNumber: srcBlock}, DestState: &types.ChainState{Nonce: dst, Root: &dstRoot, BlockNumber: dstBlock}}); err != nil {
 		f.t.Fatal(err)
 	}
 	return id
@@ -125,13 +155,30 @@ func TestHealthStartupAndHealthyBaseline(t *testing.T) {
 			t.Fatalf("%s: %+v", chain, c)
 		}
 	}
-	// Pause state never observed: unknown (null), and the directions count as open.
+	// Every flag of both chains was read unset: confirmed open.
 	for _, b := range h.Bridges {
 		for _, d := range b.Directions {
-			if d.Paused != nil {
-				t.Fatalf("unobserved pause reported: %+v", b)
+			if d.Paused == nil || *d.Paused || len(d.PausedBy)+len(d.PauseUnavailable) != 0 {
+				t.Fatalf("pause state: %+v", b)
 			}
 		}
+	}
+}
+
+// A restarted process has no memory of earlier pauses: the first check
+// reads the flags again, so a pause set before the restart is reported.
+func TestHealthPauseAfterRestart(t *testing.T) {
+	f := newHealthFixture(t)
+	f.flags["neo_x"][flagBridge] = true
+	f.flags["neo_n3"][flagBridge] = true
+	f.flags["neo_n3"][flagMessage] = true
+	if s := f.m.Snapshot(); s.OverallStatus != types.OperationalUnknown || s.CheckedAt != nil {
+		t.Fatalf("before the first check: %+v", s)
+	}
+	h := f.eval()
+	expect(t, h, types.OperationalPaused)
+	if d := h.Bridges[0].Directions[0]; !slices.Equal(d.PausedBy, []string{"neo_n3:bridge", "neo_x:bridge"}) {
+		t.Fatalf("pausedBy: %+v", d)
 	}
 }
 
@@ -191,53 +238,150 @@ func TestHealthPauseHandling(t *testing.T) {
 	f := newHealthFixture(t)
 	a, b := "0xa1", "0xb1"
 	f.state(types.BridgeTypeToken, types.DirectionDeposit, &a, &b, 7, 7, "0x01", "0x02") // root mismatch
-	f.pause.UpdatePause(types.BridgeTypeToken, true, "deposits")
+	f.flags["neo_n3"][flagDeposits] = true                                               // N3 deposits paused: native and token deposits
 	h := f.eval()
 	expect(t, h, types.OperationalHealthy)
 	if h.Sync.Counts.RootMismatch != 1 || len(h.Sync.Worst.RootMismatches) != 1 {
 		t.Fatalf("paused mismatch hidden from sync: %+v", h.Sync)
 	}
-	if p := h.Bridges[1].Directions[0].Paused; p == nil || !*p {
+	if d := h.Bridges[1].Directions[0]; d.Paused == nil || !*d.Paused || !slices.Equal(d.PausedBy, []string{"neo_n3:deposits"}) {
 		t.Fatalf("token deposits pause: %+v", h.Bridges[1])
 	}
-	f.pause.UpdatePause(types.BridgeTypeToken, false, "deposits")
+	if d := h.Bridges[2].Directions[0]; d.Paused == nil || *d.Paused {
+		t.Fatalf("message deposits do not use the token bridge flag: %+v", d)
+	}
+	f.flags["neo_n3"][flagDeposits] = false
 	expect(t, f.eval(), types.OperationalUnhealthy, "root_mismatch")
+
+	// A destination-side pause (arrival blocked) pauses the direction too.
+	f.flags["neo_x"][flagBridge] = true
+	h = f.eval()
+	expect(t, h, types.OperationalHealthy)
+	if d := h.Bridges[1].Directions[0]; !slices.Equal(d.PausedBy, []string{"neo_x:bridge"}) {
+		t.Fatalf("destination pause: %+v", d)
+	}
+	f.flags["neo_x"][flagBridge] = false
+
+	// A token-pair flag pauses only that pair.
+	f.flags["neo_x"][tokenFlag(b)] = true
+	h = f.eval()
+	expect(t, h, types.OperationalHealthy)
+	id := datastore.BuildInstanceID("token", "neo_n3", "neo_x", &a, &b)
+	if d := h.Bridges[1].Directions[0]; d.Paused == nil || *d.Paused || !slices.Equal(d.PausedInstances, []string{id}) {
+		t.Fatalf("token pair pause: %+v", d)
+	}
+	f.flags["neo_x"][tokenFlag(b)] = false
 
 	// Every direction confirmed paused: paused, even with a chain failure.
 	g := newHealthFixture(t)
-	g.pause.UpdatePause("", true, "all")
-	g.pause.UpdatePause(types.BridgeTypeMessage, true, "all")
+	g.flags["neo_n3"][flagBridge] = true
+	g.flags["neo_n3"][flagMessage] = true
 	g.tipErr["neo_x"] = errors.New("down")
 	g.clock = t0.Add(time.Hour)
 	expect(t, g.eval(), types.OperationalPaused)
-	// One direction open again: the chain failure affects it.
-	g.pause.UpdatePause(types.BridgeTypeMessage, false, "sending")
+	// Message directions open again: the chain failure affects them.
+	g.flags["neo_n3"][flagMessage] = false
 	g.clock = g.clock.Add(3 * time.Minute)
 	expect(t, g.eval(), types.OperationalUnhealthy, "rpc_unavailable")
 }
 
-func TestHealthSyncConditions(t *testing.T) {
+// Unreadable flags are not confirmation of either state; each chain's
+// flags are read independently, so one chain's set flag still pauses.
+func TestHealthPauseObservationFailures(t *testing.T) {
+	f := newHealthFixture(t)
+	f.pauseDown["neo_n3"] = true
+	h := f.eval()
+	expect(t, h, types.OperationalUnknown, slices.Repeat([]string{"pause_unavailable"}, 6)...)
+	if d := h.Bridges[0].Directions[0]; d.Paused != nil || !slices.Contains(d.PauseUnavailable, "neo_n3:deposits") {
+		t.Fatalf("unavailable: %+v", d)
+	}
+	// Unavailable counts as open: a failure still affects the verdict.
+	f.clock = t0.Add(3 * time.Minute)
+	f.tipErr["neo_x"] = errors.New("down")
+	f.eval()
+	f.clock = f.clock.Add(3 * time.Minute)
+	if h := f.eval(); h.OverallStatus != types.OperationalUnhealthy || h.Issues[0].Code != "rpc_unavailable" {
+		t.Fatalf("failure in unknown-pause directions: %v", codes(h))
+	}
+	f.tipErr["neo_x"] = nil
+
+	// Neo X flags set: native and token directions are paused although N3 is unreadable.
+	f.flags["neo_x"][flagBridge] = true
+	h = f.eval()
+	if d := h.Bridges[0].Directions[1]; d.Paused == nil || !*d.Paused {
+		t.Fatalf("independent chain pause: %+v", d)
+	}
+	expect(t, h, types.OperationalUnknown, "pause_unavailable", "pause_unavailable")
+
+	// Unreadable token-pair flags: the pair is reported, the bridge direction is not.
+	g := newHealthFixture(t)
+	a, b := "0xa1", "0xb1"
+	id := g.state(types.BridgeTypeToken, types.DirectionWithdrawal, &a, &b, 3, 3, "0x01", "0x01")
+	g.tokenDown["neo_n3"] = true
+	h = g.eval()
+	expect(t, h, types.OperationalUnknown, "pause_unavailable")
+	if h.Issues[0].InstanceID != id || h.Bridges[1].Directions[1].Paused == nil {
+		t.Fatalf("token pause unavailable: %+v", h.Issues[0])
+	}
+}
+
+// Destination ahead is critical only when the source evidence is complete
+// (indexed to the tip, and proven or live-observed) on two consecutive checks.
+func TestHealthDestinationAhead(t *testing.T) {
 	f := newHealthFixture(t)
 	a, b, c := "0xa1", "0xb1", "0xc1"
 	// Same nonce on two token pairs: separate instances.
-	ok := f.state(types.BridgeTypeToken, types.DirectionDeposit, &a, &b, 9, 9, "0x01", "0x01")
-	bad := f.state(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 9, 10, "0x01", "0x01") // destination ahead
+	f.state(types.BridgeTypeToken, types.DirectionDeposit, &a, &b, 9, 9, "0x01", "0x01")
+	// The source observation predates live indexing in this process: it may be stale.
+	bad := f.stateAt(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 9, 10, "0x01", "0x01", 2000, 1100)
 	h := f.eval()
-	expect(t, h, types.OperationalUnhealthy, "destination_ahead")
+	expect(t, h, types.OperationalUnknown, "destination_ahead_unverified")
 	if h.Issues[0].InstanceID != bad || h.Sync.Counts != (types.SyncCounts{Total: 6, Synced: 5, Unknown: 1}) {
-		t.Fatalf("destination ahead: %+v %+v (ok %s)", h.Issues, h.Sync.Counts, ok)
+		t.Fatalf("destination ahead: %+v %+v", h.Issues, h.Sync.Counts)
 	}
+	expect(t, f.eval(), types.OperationalUnknown, "destination_ahead_unverified")
 
+	// Source state observed by live indexing in this process (above the
+	// first-seen checkpoint 2400): verified on the second consecutive check.
+	g := newHealthFixture(t)
+	expect(t, g.eval(), types.OperationalHealthy)
+	g.indexed("neo_n3", 2500, t0)
+	g.tips["neo_n3"] = 2500
+	g.stateAt(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 9, 10, "0x01", "0x01", 2450, 1100)
+	expect(t, g.eval(), types.OperationalUnknown, "destination_ahead_unverified")
+	expect(t, g.eval(), types.OperationalUnhealthy, "destination_ahead")
+
+	// The source chain behind its tip: its observation may be stale.
+	g.tips["neo_n3"] = 2600
+	expect(t, g.eval(), types.OperationalUnknown, "destination_ahead_unverified")
+
+	// Proven source coverage verifies an older source observation.
+	k := newHealthFixture(t)
+	k.stateAt(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 9, 10, "0x01", "0x01", 2000, 1100)
+	k.proveCoverage("neo_n3", 2400)
+	k.eval()
+	expect(t, k.eval(), types.OperationalUnhealthy, "destination_ahead")
+	// Resolved, then seen again: unverified on its first check.
+	k.stateAt(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 10, 10, "0x01", "0x01", 2000, 1100)
+	expect(t, k.eval(), types.OperationalHealthy)
+	k.stateAt(types.BridgeTypeToken, types.DirectionDeposit, &a, &c, 10, 11, "0x01", "0x01", 2000, 1100)
+	expect(t, k.eval(), types.OperationalUnknown, "destination_ahead_unverified")
+}
+
+func TestHealthMissingOperatedState(t *testing.T) {
 	// Operated native/message directions without any stored state count as unknown.
 	g := newHealthFixture(t)
 	g.states = datastore.NewBridgeStateStore(newMonitorTestStore(t))
 	g.m.sync = NewSyncComputer(g.states, nil)
-	h = g.eval()
+	h := g.eval()
 	if h.Sync.Counts != (types.SyncCounts{Total: 4, Unknown: 4}) || h.OverallStatus != types.OperationalUnknown || h.Issues[0].Code != "sync_state_missing" {
 		t.Fatalf("missing operated state: %+v %v", h.Sync.Counts, codes(h))
 	}
 }
 
+// Relay delay: no destination progress for the relay window while the
+// source stays ahead, judged only on destination evidence that is complete
+// through its tip.
 func TestHealthRelayWindow(t *testing.T) {
 	f := newHealthFixture(t)
 	id := f.state(types.BridgeTypeNative, types.DirectionDeposit, nil, nil, 8, 5, "0x08", "0x05")
@@ -246,8 +390,8 @@ func TestHealthRelayWindow(t *testing.T) {
 	if h.Sync.Counts.SourceAhead != 1 || h.Sync.Worst.ByDeltaNonce[0].InstanceID != id || *h.Sync.Worst.ByDeltaNonce[0].DeltaNonce != 3 {
 		t.Fatalf("sync: %+v", h.Sync)
 	}
-	// Past the window, but the latest relay may lie in unproven destination
-	// history: no relay-delay conclusion.
+	// Past the window, but the destination state predates live indexing in
+	// this process and coverage is unproven: a later relay may be unindexed.
 	f.clock = t0.Add(31 * time.Minute)
 	expect(t, f.eval(), types.OperationalUnknown, "relay_assessment_unavailable")
 	f.proveCoverage("neo_x", 1200)
@@ -256,7 +400,7 @@ func TestHealthRelayWindow(t *testing.T) {
 	if !h.Issues[0].Since.Equal(t0) {
 		t.Fatalf("since: %v", h.Issues[0].Since)
 	}
-	// The relay advanced (destination nonce moved): the window restarts.
+	// The destination advanced: the window restarts, though the source is still ahead.
 	f.state(types.BridgeTypeNative, types.DirectionDeposit, nil, nil, 9, 7, "0x09", "0x07")
 	expect(t, f.eval(), types.OperationalHealthy)
 	// Destination indexing behind its tip: relay delay cannot be assessed.
@@ -264,6 +408,19 @@ func TestHealthRelayWindow(t *testing.T) {
 	f.tips["neo_x"] = 1300
 	f.indexed("neo_x", 1250, f.clock)
 	expect(t, f.eval(), types.OperationalUnknown, "relay_assessment_unavailable")
+
+	// Without proven coverage, a destination state observed by live
+	// indexing in this process (above its first-seen checkpoint) is complete.
+	g := newHealthFixture(t)
+	g.stateAt(types.BridgeTypeNative, types.DirectionWithdrawal, nil, nil, 8, 5, "0x08", "0x05", 1100, 2300)
+	expect(t, g.eval(), types.OperationalHealthy)
+	g.indexed("neo_n3", 2410, g.clock)
+	g.tips["neo_n3"] = 2410
+	g.stateAt(types.BridgeTypeNative, types.DirectionWithdrawal, nil, nil, 9, 6, "0x09", "0x06", 1100, 2405)
+	g.clock = t0.Add(20 * time.Minute)
+	expect(t, g.eval(), types.OperationalHealthy) // progress: the window restarted
+	g.clock = t0.Add(51 * time.Minute)
+	expect(t, g.eval(), types.OperationalDegraded, "relay_delayed")
 }
 
 // Arrived operations awaiting a claim are never stuck; without arrival
@@ -300,6 +457,31 @@ func TestHealthStuckClassification(t *testing.T) {
 	expect(t, h, types.OperationalDegraded, "operations_stuck")
 	if n := h.Bridges[0]; n.Stuck != 1 || n.StuckUnverified != 0 {
 		t.Fatalf("proven coverage: %+v", n)
+	}
+	// The destination behind its tip: arrival may be in unindexed blocks.
+	f.tips["neo_x"] = 1300
+	f.indexed("neo_x", 1250, t0)
+	expect(t, f.eval(), types.OperationalUnknown, "stuck_unverified")
+	f.tips["neo_x"] = 1250
+	// A legacy token record without both token contracts has no lifecycle
+	// identity: its absent evidence proves nothing, even with proven coverage.
+	tok := "0xa1"
+	legacy := types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionDeposit, Nonce: 4, SourceChain: "neo_n3", DestinationChain: "neo_x",
+		SourceTxHash: "tx4", TokenContract: &tok, Timestamp: t0.Add(-2 * time.Hour), Status: types.StatusStuck}
+	if err := f.opStore.SaveOperation(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	h = f.eval()
+	expect(t, h, types.OperationalDegraded, "operations_stuck", "stuck_unverified")
+	if n := h.Bridges[1]; n.Stuck != 0 || n.StuckUnverified != 1 {
+		t.Fatalf("legacy token record: %+v", n)
+	}
+	// A paused direction keeps its counts but no longer affects the verdict.
+	f.flags["neo_n3"][flagDeposits] = true
+	h = f.eval()
+	expect(t, h, types.OperationalHealthy)
+	if h.Bridges[0].Stuck != 1 || h.Bridges[1].StuckUnverified != 1 {
+		t.Fatalf("paused counts: %+v", h.Bridges)
 	}
 }
 

@@ -61,9 +61,10 @@ type OperationalHealth struct {
 // HealthIssue is one condition that affects the verdict.
 type HealthIssue struct {
 	// rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,
-	// root_mismatch, destination_ahead, sync_state_missing, relay_delayed,
-	// relay_assessment_unavailable, operations_stuck, stuck_unverified,
-	// evaluation_failed.
+	// pause_unavailable, coverage_unavailable, root_mismatch,
+	// destination_ahead, destination_ahead_unverified, sync_state_missing,
+	// relay_delayed, relay_assessment_unavailable, operations_stuck,
+	// stuck_unverified, evaluation_failed.
 	Code string `json:"code"`
 	// critical (unhealthy), warning (degraded) or unknown.
 	Severity   string     `json:"severity" enums:"critical,warning,unknown"`
@@ -113,12 +114,23 @@ type BridgeOperationalHealth struct {
 	StuckUnverified int `json:"stuckUnverified"`
 }
 
-// DirectionHealth is one bridge direction's pause state.
+// DirectionHealth is one bridge direction's pause state, read from the
+// bridge contracts of both chains on each scheduled check.
 type DirectionHealth struct {
 	SrcChain string `json:"srcChain"`
 	DstChain string `json:"dstChain"`
-	// Null when no pause event has been observed since the backend started.
+	// true when a flag blocking requests on the source chain or arrival on
+	// the destination chain is set; false when every such flag was read
+	// unset; null when a flag could not be read and none is set (treated as
+	// open). Token-pair flags are reported in pausedInstances.
 	Paused *bool `json:"paused" extensions:"x-nullable"`
+	// Set flags as chain:flag, e.g. neo_x:withdrawals.
+	PausedBy []string `json:"pausedBy,omitempty"`
+	// Flags that could not be read, as chain:flag.
+	PauseUnavailable []string `json:"pauseUnavailable,omitempty"`
+	// Token instances of an otherwise unpaused direction paused by a
+	// token-pair flag.
+	PausedInstances []string `json:"pausedInstances,omitempty"`
 }
 
 // SyncRollup aggregates GET /sync/instances over every operated instance.
