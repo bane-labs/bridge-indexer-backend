@@ -268,7 +268,7 @@ For each bridge type (Native/Token/Message), indexed fields per operation:
 `GET /health` serves the latest scheduled evaluation (every `HEALTH_CHECK_INTERVAL_SECONDS`); a request never triggers chain RPC or notifications. It always answers `200` with `apiVersion` `v1`, `overallStatus` (`healthy`, `degraded`, `unhealthy`, `paused`, `unknown`), `checkedAt` (null before the first evaluation, when the verdict is `unknown`), a `summary`, `issueCount` and at most 20 `issues` (`code`, `severity` `critical`/`warning`/`unknown`, `message`, and `chain`, `bridgeType`/`direction`, `instanceId` and `since` where applicable), `chains`, `bridges` and `sync`. During the additive rollout the pre-v1 fields stay in the same response and are deprecated: top-level `status` and `updated_at`, and `bridge_type`, `status`, `deposits_paused`, `withdrawals_paused` and the completion/uptime averages in each `bridges` entry (also served by `GET /health/bridges`). They are computed per request from stored state, as before. Until `checkedAt` is set, `bridges` entries carry only these fields and zero counts.
 
 - `chains.neo_n3` / `chains.neo_x`: `rpcStatus` (`reachable`/`unreachable`), `indexedHeight`, `tipHeight`, `gap`, `lastProgressAt` (null when unavailable) and `indexing`: `current` (idle at the tip: a gap of at most one block), `catching_up` (behind and advancing), `stalled` (tip more than one block ahead and no progress past `HEALTH_STALL_WINDOW_SECONDS`, measured from the latest of the last progress, the tip moving ahead, and the process start) or `unavailable` (no tip or indexed height).
-- `bridges`: per bridge type, each direction's pause state, `pending`, `stuck` and `stuckUnverified` (see below).
+- `bridges`: per bridge type, each direction's pause state and `relay` counts (see *Relay counts* below), and the deprecated totals `pending`, `stuck` and `stuckUnverified`.
 - `sync`: `counts` (`total`, `synced`, `source_ahead`, `root_mismatch`, `unknown`) over every operated directional instance from `GET /sync/instances`, including both native and message directions without stored state (unknown, missing state) and paused directions; `worst.byDeltaNonce` (at most 10, by descending nonce delta then instance ID) and `worst.rootMismatches` (at most 10, by instance ID). Token instances keep their token pair.
 
 ### Pause state
@@ -301,7 +301,7 @@ Evidence on a chain is *complete* after a block when the chain is indexed to its
 | Equal nonces with different roots | `root_mismatch` | unhealthy |
 | Destination nonce ahead of source, source evidence complete after its latest observation, on two consecutive checks | `destination_ahead` | unhealthy |
 | No destination progress for `HEALTH_RELAY_WINDOW_MINUTES` while the source nonce is ahead, destination evidence complete after its latest observation | `relay_delayed` | degraded |
-| Operations in the stuck state without arrival, destination complete (proven coverage, indexed to its tip) | `operations_stuck` | degraded |
+| Relay overdue: operations not arrived past the relay threshold, destination evidence complete (proven coverage, indexed to its tip) | `operations_stuck` | degraded |
 | Tip RPC failing within its window | `tip_unavailable` | unknown |
 | A pause flag could not be read and none is set | `pause_unavailable` | unknown |
 | History coverage could not be read | `coverage_unavailable` | unknown |
@@ -310,12 +310,20 @@ Evidence on a chain is *complete* after a block when the chain is indexed to its
 | Equal nonces, but one side has no root to compare | `sync_root_unavailable` | unknown |
 | Destination ahead, but the source observation may be stale or its history incomplete, or first seen | `destination_ahead_unverified` | unknown |
 | No destination progress past the relay window, but destination evidence is not complete | `relay_assessment_unavailable` | unknown |
-| Operations in the stuck state without arrival evidence, destination not complete | `stuck_unverified` | unknown |
+| Arrival unverified: no arrival evidence past the relay threshold, destination evidence not complete | `stuck_unverified` | unknown |
 
 If every direction is confirmed paused the verdict is `paused`; otherwise `unhealthy` before `degraded` before `unknown` before `healthy`.
 
 - **Relay delay** means the destination nonce has not advanced for the relay window while the source nonce stays ahead. Any destination progress restarts the window. It is a statement about the direction's progress, not about individual operations: progress does not prove that every operation below the destination nonce arrived, and a delay does not identify which one is missing. A brief source-ahead condition shows only in `sync` during its window.
-- **Stuck operations** follow settlement first: an operation with verified arrival awaits a claim or execution at most and is never relay-stuck. Without arrival evidence it is `stuck` only when the destination's evidence is complete; otherwise `stuckUnverified`. Message withdrawals stay excluded. Incomplete historical coverage (N3 recovered with the event-filter locator, #46) therefore never yields a not-relayed conclusion.
+- **Relay counts** (`directions[].relay`) say what the relayer still owes each direction. They come from arrival (settlement) evidence, not the legacy status:
+
+  | Count | Meaning | Action |
+  | --- | --- | --- |
+  | `awaiting` | Requested on the source chain, not arrived yet, within the relay threshold (`STUCK_THRESHOLD_*`) | None: in flight |
+  | `overdue` | Not arrived past the relay threshold, and the destination chain's evidence is complete (history verified, indexed to its tip) | Investigate the relayer |
+  | `unverified` | Past the relay threshold without arrival evidence, but the destination evidence is incomplete (unverified history, indexing behind, or a record without a lifecycle identity) | None unless verification shows it missing; whether it arrived is unknown |
+
+  An operation that arrived is in no count, whatever happens next: claiming a claimable withdrawal or executing an executable message is the recipient's action, may never happen, and is not the relayer's responsibility. Its state is in operation history (`settlementStatus`, `executionStatus`, `lifecycle`), not in health. Relay is owed for every type and direction, messages included. `stuck` and `stuckUnverified` are the sums of `overdue` and `unverified` over both directions. The deprecated `pending` counts the legacy pending status, which includes arrived operations awaiting a claim or execution, so it is not a relay measure. Incomplete historical coverage (N3 recovered with the event-filter locator, #46) never yields an overdue relay.
 - Times since a condition began, and the live-indexing start used for completeness, are kept in memory and restart with the process.
 
 ## Monitoring & Alerting Logic
@@ -327,7 +335,7 @@ For each deposit or withdrawal:
 - If a source-chain event with nonce does not appear on the destination chain
 - Within a configurable time threshold (Default: 5 minutes, configurable via environment variable)
 - While the destination chain is not known to be indexed to its tip (from the latest `GET /health` check), the operation stays pending and is checked again: its arrival may be in unindexed blocks
-- Otherwise mark it stuck (legacy status), and alert only when missing arrival is established: no alert when arrival is verified (the operation awaits a claim or execution) or when the destination chain's history coverage is not proven (logged instead)
+- Otherwise mark it stuck (legacy status), and alert only when missing arrival is established: no alert when arrival is verified (the operation awaits a claim or execution) or when the destination chain's history coverage is not proven (logged instead). Neo X to N3 messages are marked and alerted only when missing arrival is established; an arrived message stays pending, since executing it is up to its recipient
 - An operation marked stuck is not checked again, so one that was not alerted (unproven coverage) does not alert later when coverage is proven; `GET /health` reports it as `operations_stuck` from then on
 
 ### Bridge Pause Detection
