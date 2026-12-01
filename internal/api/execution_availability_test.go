@@ -72,7 +72,7 @@ func TestExecutionAvailabilityFollowsRecordedDeadline(t *testing.T) {
 	f := newFixture(t)
 	w := types.DirectionWithdrawal
 	id13 := f.message(w, 13, "execute", true)
-	f.observe(datastore.LifecycleObservation{Identity: id13, Fact: datastore.FactExecution, Evidence: evidence("neo_n3", "exec-13", 30, `{"success":true}`)})
+	f.observe(datastore.LifecycleObservation{Identity: id13, Fact: datastore.FactExecution, Evidence: evidence("neo_n3", "exec-13", 30, `{"result":{"type":"Boolean","value":true},"chunks":null}`)})
 	f.deadline(w, 13, deadline13, true)
 	f.message(w, 14, "execute", true)
 	f.deadline(w, 14, deadline14, false)

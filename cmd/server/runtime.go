@@ -118,6 +118,13 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	}
 	bridgeStateStore := datastore.NewBridgeStateStore(store)
 	opStore := datastore.NewOperationStore(store, bridgeStateStore)
+	// An older build may have written lifecycle records without maintaining
+	// the result message index: never serve it as complete before
+	// reconcileResultIndex has checked it again.
+	if err := opStore.ResetResultIndex(time.Now()); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("reset result message index: %w", err)
+	}
 	initializeStaticBridgeStates(bridgeStateStore, logger)
 	if err := bridgeStateStore.RebuildFromOperations(logger); err != nil {
 		logger.Error("Failed to rebuild bridge states from operations", "error", err)
@@ -369,6 +376,30 @@ func runExecutionDeadlines(ctx context.Context, r *indexer.ExecutionDeadlineRead
 	}
 }
 
+// reconcileResultIndex rebuilds the result message index from the stored
+// records, in bounded batches, until it is complete. It reads only stored
+// records and resumes from its cursor; live indexing maintains the index
+// alongside it.
+func reconcileResultIndex(ctx context.Context, opStore *datastore.OperationStore, logger *slog.Logger) {
+	const batch = 500
+	for ctx.Err() == nil {
+		st, err := opStore.ReconcileResultIndex(batch, time.Now())
+		switch {
+		case err != nil:
+			logger.Error("Result message index reconciliation failed; retrying", "error", err)
+		case st.Complete:
+			logger.Info("Result message index complete", "records", st.Records, "entries", st.Entries, "removed", st.Removed)
+			return
+		default:
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
 func effectiveStartBlock(startBlock, deployBlock uint64) uint64 {
 	if deployBlock > startBlock {
 		return deployBlock
@@ -396,6 +427,7 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 		}
 	}()
 	go runExecutionDeadlines(ctx, rt.deadlines, logger)
+	go reconcileResultIndex(ctx, rt.opStore, logger)
 	go func() {
 		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
 		rt.operational.Run(ctx)

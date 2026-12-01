@@ -207,9 +207,11 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 ### Operations API
 
 - `GET /operations` - Filter by bridge type, direction (deposit/withdrawal), status (pending/completed/stuck)
-- `GET /operations/{nonce}` - Full lifecycle view of a specific nonce
+- `GET /operations/{nonce}` - Full lifecycle view of a specific nonce. A nonce alone matches every bridge type and direction (and scans all operations); add `bridge_type` and `direction` for one exact identity, read by key
 
 `executionAvailability` (`executed`, `open`, `expired`, `unknown`, `not_applicable`) and `executionDeadline` say whether an unexecuted executable message can still execute, from the deadline its destination contract recorded for it. A bounded in-server reader stores each arrived executable message's deadline once (up to 20 contract reads a minute); requests never call a chain. See the [lifecycle specification](docs/operation-lifecycle.md#execution-deadline-and-availability).
+
+Message operations also carry the observed `message.execution_result`, the `message.result_messages` sent back for an executable message (with their relay status and whether the lookup is complete), and, for a result message, the `message.related_message` it answers. `store_result` only asks the contract to store the result; nothing sends it back automatically. See [Execution results and result messages](docs/operation-lifecycle.md#execution-results-and-result-messages).
 
 ## Architecture
 

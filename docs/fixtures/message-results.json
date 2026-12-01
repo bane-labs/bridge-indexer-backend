@@ -1,0 +1,202 @@
+{
+ "description": "Mainnet MessageBridge result flow, recorded verbatim on 2026-12-01 (bounded read-only calls; every request can be re-sent to re-verify). Result messages: docs/fixtures/neox-message-send.json nonce 4 (Neo X -> N3, type RESULT, relatedMessageNonce 4, body abi.encode(Result)) answers N3 -> Neo X message 4; docs/fixtures/n3-message-send.json nonce 1 (N3 -> Neo X, type RESULT, initialMessageNonce 2, body StdLib-serialized Boolean false: the value the target returned in a committed execution, not a failure) answers Neo X -> N3 message 2. Exchanges: the Neo X Execution log of N3 -> Neo X message 4 (success, 32-byte returnData) and its block; Neo X getNeoExecutionResultNonce(2) = 1 and N3 getEvmExecutionResultNonce(4) = 4 (each contract's own result-message mapping); Neo X getEvmExecutionResult(4) and N3 getSerializedNeoExecutionResult(2), the stored results each result message carries.",
+ "captured_on": "2026-12-01",
+ "exchanges": [
+  {
+   "endpoint": "https://mainnet-1.rpc.banelabs.org",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "eth_getLogs",
+    "params": [
+     {
+      "address": "0x1212000000000000000000000000000000000009",
+      "fromBlock": "0x4c3200",
+      "toBlock": "0x4c3420",
+      "topics": [
+       "0x918a24d18ce97ca1637507ed8a5e9d227948e4feece7967aa8628a27fb81e03e",
+       "0x0000000000000000000000000000000000000000000000000000000000000004"
+      ]
+     }
+    ]
+   },
+   "response": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": [
+     {
+      "address": "0x1212000000000000000000000000000000000009",
+      "topics": [
+       "0x918a24d18ce97ca1637507ed8a5e9d227948e4feece7967aa8628a27fb81e03e",
+       "0x0000000000000000000000000000000000000000000000000000000000000004"
+      ],
+      "data": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000152a3f037b809d940000",
+      "blockNumber": "0x4c341d",
+      "transactionHash": "0xed5a669b2dd1430a286524ffe0f81dad27826104c20de4e4e3c9d8a2295ef9bf",
+      "transactionIndex": "0x0",
+      "blockHash": "0x4ecf41db1cbb527977162ea7aae36c73f286a3a75da8940fe2988827b388918b",
+      "blockTimestamp": "0x693951c6",
+      "logIndex": "0x0",
+      "removed": false
+     }
+    ]
+   }
+  },
+  {
+   "endpoint": "https://mainnet-1.rpc.banelabs.org",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "eth_getBlockByNumber",
+    "params": [
+     "0x4c341d",
+     false
+    ]
+   },
+   "response": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+     "baseFeePerGas": "0x4a817c800",
+     "blobGasUsed": "0x0",
+     "difficulty": "0x2",
+     "excessBlobGas": "0x0",
+     "extraData": "0x0201eb59c093e3a02bfa4e0d4677d4769022cd9399bbc8b93ad1e892acd6a08aa533ae51384cfc672192e84295d022858866e860e27d0a4663e7d0cff9e33d6eb2ba791f48f447c8c77abfd08171c2e2c1cbab95dac9f26529247c5002471a8052f36b1e82f463bd009b7dbf02972adcf91b33d3afe1045b5374ce7891e887bb7bda00c4aec3a87ddf25281667bde4963497cc910db46ddd1a5e5976de648045dd270cce182f638ac29e2bc180be631bf74b",
+     "gasLimit": "0x2255100",
+     "gasUsed": "0x3e8d4",
+     "hash": "0x4ecf41db1cbb527977162ea7aae36c73f286a3a75da8940fe2988827b388918b",
+     "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000020000000000000000000000000000000000080000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000800000000000000008000000000000000000000000000000000000000000000000000000000000000000000008000000000000000",
+     "miner": "0x1212000000000000000000000000000000000003",
+     "mixHash": "0x5cd29f77af379e23a194490fbe1ae05777a00a7f3f5474998d308c7cff094cd5",
+     "nonce": "0x0000000000000004",
+     "number": "0x4c341d",
+     "parentBeaconBlockRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+     "parentHash": "0x35f4b199ab9c2e0adc97150cb301aca39187f0e8253f0554ad2673f5e2f87c62",
+     "receiptsRoot": "0xa9b600658207fa7974916cc9a031da4418d0a01cf2c0df3cbbcd44bfe053ceaf",
+     "requestsHash": "0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+     "size": "0x3bb",
+     "stateRoot": "0xab2385a85016e24027caa5837ca8e9351ff492aa579763e1383645f90df39ff9",
+     "timestamp": "0x693951c6",
+     "transactions": [
+      "0xed5a669b2dd1430a286524ffe0f81dad27826104c20de4e4e3c9d8a2295ef9bf"
+     ],
+     "transactionsRoot": "0xf04d8f6ddb6e9111409633cb30df7148d07525b03ab347d8b3b82f6a057cc2e6",
+     "uncles": [],
+     "withdrawals": [],
+     "withdrawalsRoot": "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421"
+    }
+   }
+  },
+  {
+   "endpoint": "https://mainnet-1.rpc.banelabs.org",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "eth_call",
+    "params": [
+     {
+      "to": "0x1212000000000000000000000000000000000009",
+      "data": "0x9268388a0000000000000000000000000000000000000000000000000000000000000002"
+     },
+     "latest"
+    ]
+   },
+   "response": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+   }
+  },
+  {
+   "endpoint": "https://mainnet-1.rpc.banelabs.org",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "eth_call",
+    "params": [
+     {
+      "to": "0x1212000000000000000000000000000000000009",
+      "data": "0xee618a350000000000000000000000000000000000000000000000000000000000000004"
+     },
+     "latest"
+    ]
+   },
+   "response": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000152a3f037b809d940000"
+   }
+  },
+  {
+   "endpoint": "https://mainnet1.neo.coz.io:443",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "invokefunction",
+    "params": [
+     "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11",
+     "getEvmExecutionResultNonce",
+     [
+      {
+       "type": "Integer",
+       "value": "4"
+      }
+     ]
+    ]
+   },
+   "response": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+     "state": "HALT",
+     "gasconsumed": "82799",
+     "script": "FBHAHwwaZ2V0RXZtRXhlY3V0aW9uUmVzdWx0Tm9uY2UMFBG9yNXL3GZ6zsHS8uJKSPedxZzeQWJ9W1I=",
+     "stack": [
+      {
+       "type": "Integer",
+       "value": "4"
+      }
+     ],
+     "exception": null,
+     "notifications": []
+    }
+   }
+  },
+  {
+   "endpoint": "https://mainnet1.neo.coz.io:443",
+   "request": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "invokefunction",
+    "params": [
+     "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11",
+     "getSerializedNeoExecutionResult",
+     [
+      {
+       "type": "Integer",
+       "value": "2"
+      }
+     ]
+    ]
+   },
+   "response": {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+     "state": "HALT",
+     "gasconsumed": "74601",
+     "script": "EhHAHwwfZ2V0U2VyaWFsaXplZE5lb0V4ZWN1dGlvblJlc3VsdAwUEb3I1cvcZnrOwdLy4kpI953FnN5BYn1bUg==",
+     "stack": [
+      {
+       "type": "ByteString",
+       "value": "IAA="
+      }
+     ],
+     "exception": null,
+     "notifications": []
+    }
+   }
+  }
+ ]
+}

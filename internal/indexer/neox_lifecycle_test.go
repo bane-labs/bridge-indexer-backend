@@ -190,7 +190,7 @@ func TestNeoXMessageExecutionResult(t *testing.T) {
 		ReturnData string `json:"return_data"`
 	}
 	if err := json.Unmarshal(got[0].Evidence.Payload, &payload); err != nil || payload.Success || payload.ReturnData != "0x00" {
-		t.Fatalf("target failure should still execute: %+v %v", payload, err)
+		t.Fatalf("an allowed target failure is still a committed execution: %+v %v", payload, err)
 	}
 }
 

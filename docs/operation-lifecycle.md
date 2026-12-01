@@ -72,7 +72,7 @@ Settlement records arrival on the destination chain. Execution records the appli
 | Executable message | Settled and not executed | Committed message execution |
 | Store-only or result message | Settled, execution inapplicable | Arrival itself satisfies the operation's delivery requirement |
 
-An execution event records that the message bridge executed the message. It does not promise that every target call succeeded. Preserve the contract's result payload. A committed execution whose result reports failure is still executed. A reverted transaction or N3 FAULT execution establishes no lifecycle transition. This follows the contracts' executable-state behavior, rather than interpreting the result as an arrival signal.
+An execution event records that the message bridge executed the message. It does not promise that every target call succeeded. Preserve the contract's result payload. A Neo X result with `success = false` (a call that was allowed to fail) is still executed, and so is any N3 return value, including `false`. A reverted transaction or N3 FAULT execution establishes no lifecycle transition. Neither does an N3 bridge call whose exception an outer script catches: the transaction may end in HALT, but the faulted call's storage changes and notifications are discarded, so no Execution event remains. This follows the contracts' executable-state behavior, rather than interpreting the result as an arrival signal.
 
 A source event alone establishes a request. This applies equally to executable, store-only, and result messages. The synthetic destination records used by the legacy implementation are bookkeeping and cannot establish arrival in the new lifecycle.
 
@@ -197,11 +197,11 @@ Native operations use the same execution fields as token operations. A new, unre
 | --- | --- |
 | `settlementStatus` | `settled` when arrival evidence exists (root update or per-message Store on the destination chain). `not_settled` only when destination coverage is proven (see below). Absent: unknown. |
 | `settledAt`, `settlement_tx_hash` | Block time and transaction of the original arrival. Present with `settlementStatus`; null when `not_settled`. Never replaced by a later claim or execution. |
-| `executionStatus` | `executed` with distribution, claim or message execution evidence (a failed target result is still executed). `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
+| `executionStatus` | `executed` with distribution, claim or message execution evidence, whatever the message's result: a Neo X result with `success = false` (an allowed failure) or any N3 return value, including `false`. `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
 | `execution_tx_hash` | The distribution, claim or execution transaction. Present with `executionStatus`; null unless executed. It can equal `settlement_tx_hash` for immediate distribution. |
 | `executionAvailability` | Whether the operation can still execute: `executed`, `open`, `expired`, `unknown` or `not_applicable`. Always present. See [Execution deadline and availability](#execution-deadline-and-availability). |
 | `executionDeadline` | The execution deadline the destination contract recorded for this executable message (RFC 3339, UTC; N3 keeps milliseconds). Null when execution does not apply (assets, store and result messages). Absent: unknown, also listed in `lifecycle.unknown`. |
-| `message` | Message operations: `type` (`execute`, `store`, `return`; absent when unknown), `metadata_hex`, decoded `metadata` (`timestamp` in Unix seconds, `sender`, `store_result` or `related_message_nonce`) and `metadata_source` (`source` MessageSend or `destination_store`). Metadata uses the emitting chain's encoding: ABI on Neo X, StdLib serialization on N3. The metadata timestamp's unit follows the message's origin chain, whichever chain encoded it: N3 sets `Runtime.getTime()` milliseconds and Neo X sets `block.timestamp` seconds, and the relayer copies the value into the destination Store metadata. The API converts N3-origin (deposit) timestamps to seconds by truncation; the exact milliseconds remain in `metadata_hex`. `metadata.sender` is published only from source MessageSend metadata, written by the origin chain's contract: the Neo X address, or the N3 script hash in its usual (little-endian) hex. Destination Store metadata is re-encoded off-chain by the relayer, so its sender byte order is unverified and the sender is omitted (the bytes remain in `metadata_hex`). `raw_hex` is the message argument of the source MessageSend (not its metadata and not an execution result), hex with `0x` prefix; `"0x"` is an observed empty message, and absent means unknown (also listed in `lifecycle.unknown` as `message.raw_hex`). `raw_evidence` is that MessageSend event (chain, contract, block, transaction, position; no payload), present with `raw_hex`. |
+| `message` | Message operations: `type` (`execute`, `store`, `return`; absent when unknown), `metadata_hex`, decoded `metadata` (`timestamp` in Unix seconds, `sender`, `store_result` or `related_message_nonce`) and `metadata_source` (`source` MessageSend or `destination_store`). Metadata uses the emitting chain's encoding: ABI on Neo X, StdLib serialization on N3. The metadata timestamp's unit follows the message's origin chain, whichever chain encoded it: N3 sets `Runtime.getTime()` milliseconds and Neo X sets `block.timestamp` seconds, and the relayer copies the value into the destination Store metadata. The API converts N3-origin (deposit) timestamps to seconds by truncation; the exact milliseconds remain in `metadata_hex`. `metadata.sender` is published only from source MessageSend metadata, written by the origin chain's contract: the Neo X address, or the N3 script hash in its usual (little-endian) hex. Destination Store metadata is re-encoded off-chain by the relayer, so its sender byte order is unverified and the sender is omitted (the bytes remain in `metadata_hex`). `raw_hex` is the message argument of the source MessageSend (not its metadata and not an execution result), hex with `0x` prefix; `"0x"` is an observed empty message, and absent means unknown (also listed in `lifecycle.unknown` as `message.raw_hex`). `raw_evidence` is that MessageSend event (chain, contract, block, transaction, position; no payload), present with `raw_hex`. Also `execution_result`, `result_messages` and `related_message`: see [Execution results and result messages](#execution-results-and-result-messages). |
 | `lifecycle` | The evidence behind the fields: `settlement`, `distribution`, `claimable`, `claim` and `execution`, each with kind, chain, contract, implementation, block height and hash, transaction, block time, position and payload (claimable recipient/amount, execution result), or null. Also `execution_deadline`, the provenance of `executionDeadline` (`chain`, `contract`, `method`, raw `value` with its `unit`, `executed_at_read`, `read_at`, and the `settlement_tx_hash` that stored it), or null; `coverage` of the destination chain (`proven`, `proven_through`, its block time `proven_through_time` when the checkpoint recorded one, and a `reason` when unproven; `index_trusted` is retained for compatibility and no longer set, because index-located ranges never count as coverage), and `unknown`, the projection fields that are absent for lack of evidence or coverage. |
 
 Rules:
@@ -245,6 +245,59 @@ The reader runs in the server, always on:
 6. `unknown` otherwise: the clock is past the deadline, but coverage does not reach it yet.
 
 `executionStatus` stays the historical fact: `not_executed` is never rewritten. `expired` is never concluded from the clock alone or from missing evidence.
+
+### Execution results and result messages
+
+What the deployed MessageBridge 1.0.0 contracts do:
+
+| | Neo X (executes N3 to Neo X messages) | N3 (executes Neo X to N3 messages) |
+| --- | --- | --- |
+| Execution event | `Execution(nonce, (bool success, bytes returnData))`, emitted on every execution | `Execution(nonce, numberOfChunks, index, result)`, emitted on every execution. The typed result comes in one event; if its StdLib serialization is larger than `maxMessageSize`, the serialized result is split into chunks across events |
+| A target method that returns | Executed, with `success = true` and the return data | Executed, with the returned value as `result`, whatever it is (`false` included). There is no success flag |
+| A failing or aborting target call | With `allowFailure`: executed, with `success = false` and the revert data (`ExecutionManager.sol:48-62`). Without it: `ExecutionFailed` reverts `executeMessage`, so there is no execution | The bridge does not catch it (`ExecutionManagerContract.java:97`, `MessageBridgeImpl.java:235`), so `executeMessage` does not complete: no executed flag, stored result or Execution event is committed. The message stays executable until its deadline |
+| `storeResult` | Only decides whether the result is stored (`evmExecutionResults`) | Only decides whether the serialized result is stored |
+| Sending a result back | `sendResultMessage(nonce)`: anyone, paying the fee, only for a stored message with a stored result. The body is `abi.encode(Result)` and the metadata carries `relatedMessageNonce` | `sendResultMessage(nonce, …)`: anyone, paying the fee, only for a stored result no larger than `maxMessageSize`, so a chunked result cannot be sent back under the same configuration. The body is the serialized result and the metadata carries `initialMessageNonce` |
+| Repeated sends | Allowed: there is no guard | Allowed: there is no guard |
+| On arrival of a result | `executableNonceToN3ResultNonce[related] = nonce` (the last one wins) | `resultEvmExecMap[initial] = nonce` (the last one wins) |
+
+So `store_result: false` does not hide the emitted result. What it prevents is any result message. Storing a result never sends it: a result message exists only if someone called `sendResultMessage`. A missing result message is therefore never outstanding work.
+
+The recorded mainnet flow is in [docs/fixtures/message-results.json](fixtures/message-results.json):
+- Neo X to N3 message 4 is the result of N3 to Neo X message 4. Its body equals that message's emitted and stored result.
+- N3 to Neo X message 1 is the result of Neo X to N3 message 2, with the serialized Boolean `false`.
+- Each contract's own result mapping names the same messages.
+
+#### API
+
+- **`message.execution_result`:** the emitted result, read from the indexed Execution evidence (`lifecycle.execution` keeps the raw event and the N3 chunks). It is present with execution evidence, whatever `store_result` says.
+  - Neo X: `{chain: "neo_x", success, return_data}`. `return_data` is the raw call return or revert data, `0x`-prefixed hex; `"0x"` is empty.
+  - N3: `{chain: "neo_n3", result, chunks}`. `result` is the value the target method returned, as a typed stack item in neo-go typed JSON (`ByteString` and `Buffer` values in base64; a void method gives `{"type":"Any"}`). With `chunks > 1`, `result` is reassembled from the chunks and deserialized.
+    - N3 has no success flag, and none is derived. A returned `false` is the successful call's value, not a failure. For example, the recorded result of Neo X to N3 message 2 is a returned Boolean `false`.
+  - Interpretation: none. The application's meaning is not guessed.
+  - Unknown shape: an execution payload without the expected shape leaves the field absent and lists `message.execution_result` in `lifecycle.unknown`.
+- **`message.result_messages`:** for executable messages. It is also given when the type is not indexed but execution evidence exists, or a result message names the message.
+  - `items`: every indexed result message whose metadata names this message, ordered by nonce. Each gives `direction` (the opposite one) and `nonce`, which together identify the result message; `found`, whether its operation record is stored; `metadata_source`; and its own relay status (`settlementStatus`, `settledAt`, `settlement_tx_hash`), with the same rules as an operation's `settlementStatus`.
+  - `lookup: "complete"`: every result message sent from `searched_chain` (the chain that executed the message) up to block `searched_through` is listed, so an empty list means none was sent.
+  - `lookup: "incomplete"`: `lookup_reason` explains why. Either the index is still being reconciled with the stored records (this happens after every server start), or the coverage of `searched_chain` is not proven. The items found so far are still listed.
+- **`message.related_message`:** for result messages. `{direction, nonce, found}` identifies the executable message it answers: the opposite direction and the nonce from its own metadata. `message.metadata_source` says whether that metadata came from the source MessageSend or the destination Store. `found: false` means the original's operation record is not stored.
+- **Exact lookup:** `GET /operations/{nonce}?bridge_type=message&direction=…` reads one identity by key. Without these parameters, the nonce matches every bridge type and direction, and every operation is scanned.
+
+Store-only and result messages keep their lifecycle (final once relayed, `executionStatus` null), and executable messages keep `executionAvailability`.
+
+#### Index and reconciliation
+
+- **What is indexed:** the relation from a result message to its original needs no index, because it is read from the result message's own metadata. The other direction uses `msg_result:v1:{direction}:{nonce}:{resultNonce}`.
+- **Maintenance:** the index is updated in the same transaction as every lifecycle write, so live indexing and recovery maintain it alike. A changed relation (for example, Store metadata replaced by source metadata) moves its entry.
+- **Reconciliation at every start:** a build without the index (any build before it, or a downgrade) writes lifecycle records without maintaining it, and without touching its state. So every server start reconciles the index with the stored records.
+  1. Before serving, it resets the state in `msg_result_index:v1`. Until the reconciliation completes, lookups are `incomplete`, never `complete` from an index that is possibly stale.
+  2. The `records` phase sets the entry of every stored result message record.
+  3. The `entries` phase deletes every entry whose result record does not name that original. Such entries are left behind by writes that did not maintain the index.
+  4. Both phases run in key order, in batches of 500 keys. A cursor saved in the state carries the work from one batch to the next. A restart discards it and begins a new reconciliation.
+  5. It reads no chain and replays nothing. Its cost is linear in the number of stored message records plus index entries. Lookups are `incomplete` for that long after every start, including starts where nothing changed.
+  6. While it runs, `result_messages` lists only result messages whose own record still names the message. An entry left stale by an older build is never shown, even before it is deleted.
+- **Running alongside live indexing:** live writes of this build maintain the index themselves, so a record or entry inserted behind a cursor is already correct. A batch that read a key a live write then changes fails with a conflict and is retried. Badger lets only one process open the database, so an older build never runs at the same time as this one.
+- **Supported upgrades and downgrades:** upgrading from a build without the index, downgrading to one, and returning all need no manual step. The first start of this build repairs the index, and lookups report `incomplete` until then. No key has to be deleted.
+- **Requests:** a request reads only its own records, the index entries and records of its result messages, the coverage and the reconciliation state. It never reads the chain.
 
 Not yet provided:
 
