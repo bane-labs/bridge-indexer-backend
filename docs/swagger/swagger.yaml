@@ -51,6 +51,43 @@ definitions:
       withdrawals_paused:
         type: boolean
     type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperationalHealth:
+    properties:
+      avg_completion_7d_seconds:
+        type: number
+      avg_completion_24h_seconds:
+        type: number
+      bridge_type:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      bridgeType:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      deposits_paused:
+        type: boolean
+      directions:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionHealth'
+        type: array
+      pending:
+        type: integer
+      status:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.HealthStatus'
+      stuck:
+        description: |-
+          Operations past the stuck threshold without arrival evidence, on a
+          destination chain whose coverage is proven.
+        type: integer
+      stuckUnverified:
+        description: |-
+          Operations past the stuck threshold without arrival evidence, on a
+          destination chain whose coverage is not proven: relay delay cannot be
+          assessed. Arrived operations awaiting a claim or execution are in
+          neither count.
+        type: integer
+      uptime_percentage:
+        type: number
+      withdrawals_paused:
+        type: boolean
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType:
     enum:
     - native
@@ -61,6 +98,41 @@ definitions:
     - BridgeTypeNative
     - BridgeTypeToken
     - BridgeTypeMessage
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ChainHealth:
+    properties:
+      gap:
+        type: integer
+        x-nullable: true
+      indexedHeight:
+        type: integer
+        x-nullable: true
+      indexing:
+        description: |-
+          current (idle at the tip, gap of at most one block), catching_up
+          (behind and advancing), stalled (tip more than one block ahead, no
+          progress past the stall window) or unavailable (no tip or indexed
+          height).
+        enum:
+        - current
+        - catching_up
+        - stalled
+        - unavailable
+        type: string
+      lastProgressAt:
+        description: Last time the indexed height was seen to advance.
+        format: date-time
+        type: string
+        x-nullable: true
+      rpcStatus:
+        description: reachable or unreachable at the last evaluation.
+        enum:
+        - reachable
+        - unreachable
+        type: string
+      tipHeight:
+        type: integer
+        x-nullable: true
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.DelayMetrics:
     properties:
       avg_7d_seconds:
@@ -88,6 +160,38 @@ definitions:
     x-enum-varnames:
     - DirectionDeposit
     - DirectionWithdrawal
+  github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionHealth:
+    properties:
+      dstChain:
+        type: string
+      pauseUnavailable:
+        description: Flags that could not be read, as chain:flag.
+        items:
+          type: string
+        type: array
+      paused:
+        description: |-
+          true when a flag blocking requests on the source chain or arrival on
+          the destination chain is set; false when every such flag was read
+          unset; null when a flag could not be read and none is set (treated as
+          open). Token-pair flags are reported in pausedInstances.
+        type: boolean
+        x-nullable: true
+      pausedBy:
+        description: Set flags as chain:flag, e.g. neo_x:withdrawals.
+        items:
+          type: string
+        type: array
+      pausedInstances:
+        description: |-
+          Token instances of an otherwise unpaused direction paused by a
+          token-pair flag.
+        items:
+          type: string
+        type: array
+      srcChain:
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalInstanceSync:
     properties:
       amount_format:
@@ -168,6 +272,38 @@ definitions:
     - DirectionalSyncStatusSourceAhead
     - DirectionalSyncStatusRootMismatch
     - DirectionalSyncStatusUnknown
+  github_com_bane-labs_bridge-indexer-backend_internal_types.HealthIssue:
+    properties:
+      bridgeType:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      chain:
+        type: string
+      code:
+        description: |-
+          rpc_unavailable, tip_unavailable, indexer_unobserved, indexer_stalled,
+          pause_unavailable, coverage_unavailable, root_mismatch,
+          destination_ahead, destination_ahead_unverified, sync_state_missing,
+          relay_delayed, relay_assessment_unavailable, operations_stuck,
+          stuck_unverified, evaluation_failed.
+        type: string
+      direction:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+      instanceId:
+        type: string
+      message:
+        type: string
+      severity:
+        description: critical (unhealthy), warning (degraded) or unknown.
+        enum:
+        - critical
+        - warning
+        - unknown
+        type: string
+      since:
+        description: When the condition was first observed, where its duration matters.
+        format: date-time
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.HealthStatus:
     enum:
     - healthy
@@ -203,16 +339,135 @@ definitions:
     - StatusPending
     - StatusCompleted
     - StatusStuck
-  github_com_bane-labs_bridge-indexer-backend_internal_types.OverallHealth:
+  github_com_bane-labs_bridge-indexer-backend_internal_types.OperationalHealth:
     properties:
+      apiVersion:
+        enum:
+        - v1
+        type: string
       bridges:
         items:
-          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeHealth'
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeOperationalHealth'
         type: array
-      status:
-        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.HealthStatus'
-      updated_at:
+      chains:
+        additionalProperties:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ChainHealth'
+        description: 'Keyed by chain: neo_n3, neo_x. Empty before the first evaluation.'
+        type: object
+      checkedAt:
+        description: Time of the evaluation; null before the first one.
+        format: date-time
         type: string
+        x-nullable: true
+      issueCount:
+        description: Number of issues; Issues lists at most the first 20 by severity.
+        type: integer
+      issues:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.HealthIssue'
+        type: array
+      overallStatus:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationalStatus'
+        enum:
+        - healthy
+        - degraded
+        - unhealthy
+        - paused
+        - unknown
+      status:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.HealthStatus'
+        description: |-
+          Deprecated: the pre-v1 overall status (GET /health/bridges rules),
+          kept for existing consumers during the additive rollout. Computed per
+          request from stored state; absent if it cannot be computed.
+        enum:
+        - healthy
+        - degraded
+        - unhealthy
+      summary:
+        type: string
+      sync:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncRollup'
+        description: Absent before the first evaluation.
+      updated_at:
+        description: 'Deprecated: time of the pre-v1 status; use checkedAt.'
+        format: date-time
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.OperationalStatus:
+    enum:
+    - healthy
+    - degraded
+    - unhealthy
+    - paused
+    - unknown
+    type: string
+    x-enum-varnames:
+    - OperationalHealthy
+    - OperationalDegraded
+    - OperationalUnhealthy
+    - OperationalPaused
+    - OperationalUnknown
+  github_com_bane-labs_bridge-indexer-backend_internal_types.SyncCounts:
+    properties:
+      root_mismatch:
+        type: integer
+      source_ahead:
+        type: integer
+      synced:
+        type: integer
+      total:
+        type: integer
+      unknown:
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.SyncOffender:
+    properties:
+      bridgeType:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      deltaNonce:
+        type: integer
+      dstChain:
+        type: string
+      dstToken:
+        type: string
+      instanceId:
+        type: string
+      reason:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncReason'
+      srcChain:
+        type: string
+      srcToken:
+        type: string
+      status:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.DirectionalSyncStatus'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.SyncRollup:
+    properties:
+      counts:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncCounts'
+      worst:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncWorst'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.SyncWorst:
+    properties:
+      byDeltaNonce:
+        description: |-
+          At most 10 instances with a positive nonce delta, by descending delta
+          then instance ID.
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncOffender'
+        type: array
+      rootMismatches:
+        description: |-
+          At most 10 root mismatches by instance ID; counts.root_mismatch has
+          the total.
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncOffender'
+        type: array
     type: object
   internal_api.ErrorResponse:
     properties:
@@ -459,19 +714,21 @@ info:
 paths:
   /health:
     get:
-      description: Returns overall health status including per-bridge health summaries
+      description: |-
+        Returns the latest scheduled health evaluation (HEALTH_CHECK_INTERVAL_SECONDS): verdict, issues,
+        chain RPC and indexing state, pause state and operation counts per bridge, and the directional
+        sync rollup. Requests never trigger chain RPC. Always 200 with a valid body, including unhealthy,
+        paused and unknown verdicts; before the first evaluation overallStatus is unknown and checkedAt null.
+        Deprecated pre-v1 fields (status, updated_at, and bridge_type, status, deposits_paused, withdrawals_paused
+        and averages in each bridges entry) are still returned for existing consumers.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OverallHealth'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/internal_api.ErrorResponse'
-      summary: Get overall bridge health
+            $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.OperationalHealth'
+      summary: Get operational bridge health
       tags:
       - health
   /health/bridges:

@@ -106,9 +106,7 @@ func setupIntegration(t *testing.T) (*echo.Echo, *datastore.Store, *datastore.Op
 	return e, store, opStore
 }
 
-func strPtr(s string) *string { return &s }
-
-// TestAPI_HealthEndpoint verifies /health returns overall health with bridge data.
+// TestAPI_HealthEndpoint verifies /health returns the operational health contract.
 func TestAPI_HealthEndpoint(t *testing.T) {
 	testutil.SkipIfNoNetwork(t)
 	_ = testutil.TestContext(t)
@@ -123,26 +121,21 @@ func TestAPI_HealthEndpoint(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	var result types.OverallHealth
+	var result types.OperationalHealth
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-
-	if result.Status == "" {
-		t.Fatal("expected non-empty status")
+	// No evaluator runs in this setup: the startup snapshot.
+	if result.APIVersion != "v1" || result.OverallStatus != types.OperationalUnknown || result.CheckedAt != nil {
+		t.Fatalf("health: %+v", result)
 	}
-	if len(result.Bridges) != 3 {
-		t.Fatalf("expected 3 bridge types, got %d", len(result.Bridges))
+	// Pre-v1 fields stay during the additive rollout.
+	if result.Status == "" || len(result.Bridges) != 3 {
+		t.Fatalf("legacy fields: %+v", result)
 	}
-
-	// Verify bridge types are present.
-	bridgeTypesSeen := map[types.BridgeType]bool{}
-	for _, b := range result.Bridges {
-		bridgeTypesSeen[b.BridgeType] = true
-	}
-	for _, bt := range []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken, types.BridgeTypeMessage} {
-		if !bridgeTypesSeen[bt] {
-			t.Errorf("missing bridge type %s in health response", bt)
+	for i, bt := range []types.BridgeType{types.BridgeTypeNative, types.BridgeTypeToken, types.BridgeTypeMessage} {
+		if b := result.Bridges[i]; b.BridgeType != bt || b.BridgeHealth == nil || b.BridgeHealth.BridgeType != bt {
+			t.Errorf("bridge %d: %+v", i, b)
 		}
 	}
 }

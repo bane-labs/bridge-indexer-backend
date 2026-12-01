@@ -13,8 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
+	"github.com/nspcc-dev/neo-go/pkg/util"
 	"github.com/spf13/viper"
 	echoSwagger "github.com/swaggo/echo-swagger"
 
@@ -39,6 +42,7 @@ type appRuntime struct {
 	n3Indexer   *indexer.N3Indexer
 	neoxIndexer *indexer.NeoXIndexer
 	monitor     *monitor.Monitor
+	operational *monitor.OperationalHealthMonitor
 	server      *http.Server
 	blockCache  *blockcache.Cache
 }
@@ -181,8 +185,40 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	}, logger)
 	healthAgg := monitor.NewHealthAggregator(opStore, pauseDetector, logger)
 	mon := monitor.NewMonitor(stuckDetector, pauseDetector, healthAgg, logger)
+	n3Bridge, err := util.Uint160DecodeStringLE(strings.TrimPrefix(cfg.N3NeoXBridge, "0x"))
+	if err != nil {
+		return nil, fmt.Errorf("N3_NEOX_BRIDGE: %w", err)
+	}
+	n3Message, err := util.Uint160DecodeStringLE(strings.TrimPrefix(cfg.N3MessageBridge, "0x"))
+	if err != nil {
+		return nil, fmt.Errorf("N3_MESSAGE_BRIDGE: %w", err)
+	}
+	operational := monitor.NewOperationalHealthMonitor(store, opStore, monitor.NewSyncComputer(bridgeStateStore, logger),
+		map[string]monitor.ChainObserver{
+			"neo_n3": {
+				Tip: func(ctx context.Context) (uint64, error) {
+					count, err := n3Client.GetBlockCount(ctx)
+					if err != nil {
+						return 0, err
+					}
+					if count == 0 {
+						return 0, errors.New("empty N3 chain")
+					}
+					return uint64(count) - 1, nil
+				},
+				Pauses: monitor.N3PauseReader(n3Client.InvokeFunction, n3Bridge, n3Message),
+			},
+			"neo_x": {
+				Tip: neoxClient.BlockNumber,
+				Pauses: monitor.NeoXPauseReader(func(ctx context.Context, to common.Address, data []byte) ([]byte, error) {
+					return neoxClient.CallContract(ctx, ethereum.CallMsg{To: &to, Data: data})
+				}, common.HexToAddress(cfg.NeoXTokenBridge), common.HexToAddress(cfg.NeoXMessageBridge)),
+			},
+		},
+		monitor.OperationalHealthConfig{Interval: cfg.HealthCheckInterval, RPCFailureWindow: cfg.HealthRPCFailure, StallWindow: cfg.HealthStall, RelayWindow: cfg.HealthRelay}, logger)
+	stuckDetector.SetIndexedToTip(operational.IndexedToTip)
 
-	e := newHTTPAPI(cfg, store, opStore, healthAgg, logger)
+	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, logger)
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
 		Handler:           e,
@@ -197,6 +233,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		n3Indexer:   n3Indexer,
 		neoxIndexer: neoxIndexer,
 		monitor:     mon,
+		operational: operational,
 		server:      server,
 		blockCache:  bc,
 	}, nil
@@ -252,6 +289,7 @@ func newHTTPAPI(
 	store *datastore.Store,
 	opStore *datastore.OperationStore,
 	healthAgg *monitor.HealthAggregator,
+	operational *monitor.OperationalHealthMonitor,
 	logger *slog.Logger,
 ) *echo.Echo {
 	e := echo.New()
@@ -273,6 +311,7 @@ func newHTTPAPI(
 	syncComputer := monitor.NewSyncComputer(bridgeStateStore, logger)
 	symbolResolver := tokensymbol.New(cfg.N3RPCEndpoints, cfg.NeoXRPCEndpoints)
 	handler := api.NewHandler(store, opStore, healthAgg, syncComputer, symbolResolver)
+	handler.SetOperationalHealth(operational)
 	api.RegisterRoutes(e, handler)
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 	logger.Info("API routes registered")
@@ -307,6 +346,10 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 		if err := rt.neoxIndexer.Start(ctx); err != nil {
 			logger.Error("NeoX indexer error", "error", err)
 		}
+	}()
+	go func() {
+		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
+		rt.operational.Run(ctx)
 	}()
 	go func() {
 		logger.Info("Starting monitor")

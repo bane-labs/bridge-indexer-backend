@@ -14,6 +14,7 @@ import (
 	neio "github.com/nspcc-dev/neo-go/pkg/io"
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
 	"github.com/nspcc-dev/neo-go/pkg/rpcclient"
+	"github.com/nspcc-dev/neo-go/pkg/smartcontract"
 	"github.com/nspcc-dev/neo-go/pkg/util"
 
 	"github.com/bane-labs/bridge-indexer-backend/pkg/blockcache"
@@ -202,6 +203,13 @@ func (c *Client) Network(context.Context) (uint32, error) {
 func (c *Client) GetBlockCount(ctx context.Context) (uint32, error) {
 	return retry(c, ctx, func(rpc *rpcclient.Client) (uint32, error) {
 		return rpc.GetBlockCount()
+	})
+}
+
+// InvokeFunction runs a read-only contract call at the current height.
+func (c *Client) InvokeFunction(ctx context.Context, contract util.Uint160, method string, params []smartcontract.Parameter) (*result.Invoke, error) {
+	return retry(c, ctx, func(rpc *rpcclient.Client) (*result.Invoke, error) {
+		return rpc.InvokeFunction(contract, method, params, nil)
 	})
 }
 

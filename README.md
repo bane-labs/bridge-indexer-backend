@@ -118,6 +118,10 @@ cp .env.example .env
 | `CORS_ALLOW_CREDENTIALS` | `false` | Enables credentialed CORS requests; requires non-wildcard allowed origins |
 | `DB_PATH` | `./data/badger` | BadgerDB data directory |
 | `STUCK_THRESHOLD_MINUTES` | `5` | Stuck operation detection threshold (minutes) |
+| `HEALTH_CHECK_INTERVAL_SECONDS` | `30` | `GET /health` evaluation schedule |
+| `HEALTH_RPC_FAILURE_WINDOW_SECONDS` | `120` | A chain tip RPC failing longer than this is unhealthy |
+| `HEALTH_STALL_WINDOW_SECONDS` | `300` | Chain tip ahead and no indexing progress longer than this is unhealthy |
+| `HEALTH_RELAY_WINDOW_MINUTES` | `30` | Source nonce ahead with no relay progress longer than this is degraded |
 | `DISCORD_WEBHOOK_URL` | | Discord webhook URL for alerts |
 | `SMTP_HOST` | | SMTP server host |
 | `SMTP_PORT` | `587` | SMTP server port |
@@ -184,7 +188,7 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 
 ### Status & Health
 
-- `GET /health` - Overall bridge health summary
+- `GET /health` - Operational health snapshot; see [Operational health](#operational-health)
 - `GET /health/bridges` - Health per bridge type (native/token/message)
 - `GET /health/delays` - Average completion times (24h/7d)
 
@@ -252,6 +256,58 @@ For each bridge type (Native/Token/Message), indexed fields per operation:
 - From address / To address
 - Timestamp (source event) / Completion timestamp (destination event)
 
+## Operational health
+
+`GET /health` serves the latest scheduled evaluation (every `HEALTH_CHECK_INTERVAL_SECONDS`); a request never triggers chain RPC or notifications. It always answers `200` with `apiVersion` `v1`, `overallStatus` (`healthy`, `degraded`, `unhealthy`, `paused`, `unknown`), `checkedAt` (null before the first evaluation, when the verdict is `unknown`), a `summary`, `issueCount` and at most 20 `issues` (`code`, `severity` `critical`/`warning`/`unknown`, `message`, and `chain`, `bridgeType`/`direction`, `instanceId` and `since` where applicable), `chains`, `bridges` and `sync`. During the additive rollout the pre-v1 fields stay in the same response and are deprecated: top-level `status` and `updated_at`, and `bridge_type`, `status`, `deposits_paused`, `withdrawals_paused` and the completion/uptime averages in each `bridges` entry (also served by `GET /health/bridges`). They are computed per request from stored state, as before. Until `checkedAt` is set, `bridges` entries carry only these fields and zero counts.
+
+- `chains.neo_n3` / `chains.neo_x`: `rpcStatus` (`reachable`/`unreachable`), `indexedHeight`, `tipHeight`, `gap`, `lastProgressAt` (null when unavailable) and `indexing`: `current` (idle at the tip: a gap of at most one block), `catching_up` (behind and advancing), `stalled` (tip more than one block ahead and no progress past `HEALTH_STALL_WINDOW_SECONDS`, measured from the latest of the last progress, the tip moving ahead, and the process start) or `unavailable` (no tip or indexed height).
+- `bridges`: per bridge type, each direction's pause state, `pending`, `stuck` and `stuckUnverified` (see below).
+- `sync`: `counts` (`total`, `synced`, `source_ahead`, `root_mismatch`, `unknown`) over every operated directional instance from `GET /sync/instances`, including both native and message directions without stored state (unknown, missing state) and paused directions; `worst.byDeltaNonce` (at most 10, by descending nonce delta then instance ID) and `worst.rootMismatches` (at most 10, by instance ID). Token instances keep their token pair.
+
+### Pause state
+
+Each check reads the pause flags of the bridge contracts on both chains with read-only calls, so pause state is current after a restart from the first check. A direction is `paused: true` when any flag that blocks its request on the source chain or its arrival on the destination chain is set (`pausedBy`, e.g. `neo_x:withdrawals`), `false` when every such flag was read unset, and `null` when a flag could not be read and none is set (`pauseUnavailable`). Each chain is read independently: a set flag on one chain pauses a direction even when the other chain cannot be read.
+
+| Direction | Source chain (request) | Destination chain (arrival) |
+| --- | --- | --- |
+| Native deposit | N3 `isPaused`, `depositsArePaused`, `getNativeBridge` | Neo X `bridgePaused`, `nativeBridge` |
+| Native withdrawal | Neo X `bridgePaused`, `withdrawalsPaused`, `nativeBridge` | N3 `isPaused`, `getNativeBridge` |
+| Token deposit | N3 `isPaused`, `depositsArePaused`, `getTokenBridge(token)` | Neo X `bridgePaused`, `tokenBridges(token)` |
+| Token withdrawal | Neo X `bridgePaused`, `withdrawalsPaused`, `tokenBridges(token)` | N3 `isPaused`, `getTokenBridge(token)` |
+| Message deposit | N3 MessageBridge `isPaused`, `sendingIsPaused` | Neo X `messageBridgePaused` |
+| Message withdrawal | Neo X `messageBridgePaused`, `sendingPaused` | N3 MessageBridge `isPaused` |
+
+Token-pair flags pause only that pair: it is listed in its direction's `pausedInstances`, and the direction's `paused` reflects the bridge-level flags. Message execution pauses (`executingPaused`) block neither request nor arrival and are not direction pauses. A `null` pause is not confirmation of a pause: the direction counts as open and raises `pause_unavailable`. The pre-v1 `deposits_paused`/`withdrawals_paused` fields still come from Neo X pause events observed since start.
+
+### Verdict
+
+Conditions are evaluated for open directions and token pairs. Both chains serve every direction, so a chain condition counts while any direction is open.
+
+Evidence on a chain is *complete* after a block when the chain is indexed to its tip and either its history coverage is proven (a verified recovery handed off to live indexing) or the block was reached by live indexing in this process (above the checkpoint first seen at startup), since live indexing is contiguous from there.
+
+| Condition affecting an open direction | Issue | Verdict |
+| --- | --- | --- |
+| Chain tip RPC failing past `HEALTH_RPC_FAILURE_WINDOW_SECONDS` | `rpc_unavailable` | unhealthy |
+| Chain tip ahead and indexing stalled | `indexer_stalled` | unhealthy |
+| Equal nonces with different roots | `root_mismatch` | unhealthy |
+| Destination nonce ahead of source, source evidence complete after its latest observation, on two consecutive checks | `destination_ahead` | unhealthy |
+| No destination progress for `HEALTH_RELAY_WINDOW_MINUTES` while the source nonce is ahead, destination evidence complete after its latest observation | `relay_delayed` | degraded |
+| Operations in the stuck state without arrival, destination complete (proven coverage, indexed to its tip) | `operations_stuck` | degraded |
+| Tip RPC failing within its window | `tip_unavailable` | unknown |
+| A pause flag could not be read and none is set | `pause_unavailable` | unknown |
+| History coverage could not be read | `coverage_unavailable` | unknown |
+| No indexed height yet | `indexer_unobserved` | unknown |
+| Instance state not observed | `sync_state_missing` | unknown |
+| Destination ahead, but the source observation may be stale or its history incomplete, or first seen | `destination_ahead_unverified` | unknown |
+| No destination progress past the relay window, but destination evidence is not complete | `relay_assessment_unavailable` | unknown |
+| Operations in the stuck state without arrival evidence, destination not complete | `stuck_unverified` | unknown |
+
+If every direction is confirmed paused the verdict is `paused`; otherwise `unhealthy` before `degraded` before `unknown` before `healthy`.
+
+- **Relay delay** means the destination nonce has not advanced for the relay window while the source nonce stays ahead. Any destination progress restarts the window. It is a statement about the direction's progress, not about individual operations: progress does not prove that every operation below the destination nonce arrived, and a delay does not identify which one is missing. A brief source-ahead condition shows only in `sync` during its window.
+- **Stuck operations** follow settlement first: an operation with verified arrival awaits a claim or execution at most and is never relay-stuck. Without arrival evidence it is `stuck` only when the destination's evidence is complete; otherwise `stuckUnverified`. Message withdrawals stay excluded. Incomplete historical coverage (N3 recovered with the event-filter locator, #46) therefore never yields a not-relayed conclusion.
+- Times since a condition began, and the live-indexing start used for completeness, are kept in memory and restart with the process.
+
 ## Monitoring & Alerting Logic
 
 ### Stuck Operation Detection
@@ -260,7 +316,9 @@ For each deposit or withdrawal:
 
 - If a source-chain event with nonce does not appear on the destination chain
 - Within a configurable time threshold (Default: 5 minutes, configurable via environment variable)
-- Mark operation as unhealthy and trigger alert
+- While the destination chain is not known to be indexed to its tip (from the latest `GET /health` check), the operation stays pending and is checked again: its arrival may be in unindexed blocks
+- Otherwise mark it stuck (legacy status), and alert only when missing arrival is established: no alert when arrival is verified (the operation awaits a claim or execution) or when the destination chain's history coverage is not proven (logged instead)
+- An operation marked stuck is not checked again, so one that was not alerted (unproven coverage) does not alert later when coverage is proven; `GET /health` reports it as `operations_stuck` from then on
 
 ### Bridge Pause Detection
 
@@ -269,6 +327,8 @@ The backend must detect and expose:
 - Bridge paused/unpaused state separately for deposits and withdrawals
 - Per bridge type
 - This status must be included in health APIs
+
+`GET /health` reads the pause flags of both chains' contracts on each check; see [Pause state](#pause-state).
 
 ## Health Metrics & Aggregations
 

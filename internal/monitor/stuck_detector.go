@@ -43,6 +43,16 @@ type StuckDetector struct {
 	alerter    alerter.Alerter
 	thresholds StuckThresholds
 	logger     *slog.Logger
+	// indexedToTip, when set, tells whether a destination chain is indexed
+	// to its tip (OperationalHealthMonitor.IndexedToTip).
+	indexedToTip func(chain string) (current, known bool)
+}
+
+// SetIndexedToTip makes overdue operations wait while their destination
+// chain is not known to be indexed to its tip: their arrival may be in
+// blocks not yet indexed. They stay pending and are checked again.
+func (d *StuckDetector) SetIndexedToTip(f func(chain string) (current, known bool)) {
+	d.indexedToTip = f
 }
 
 func NewStuckDetector(opStore *datastore.OperationStore, a alerter.Alerter, thresholds StuckThresholds, logger *slog.Logger) *StuckDetector {
@@ -62,30 +72,54 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 	}
 
 	now := time.Now()
-	for _, op := range ops {
-		// Message bridge withdrawals (NeoX→N3) are executable by the recipient at
-		// their discretion. Never executing is a valid user choice and does not
-		// indicate a bridge failure, so skip stuck detection for this direction.
-		if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal {
-			continue
+	coverage := map[string]bool{}
+	proven := func(chain string) bool {
+		if v, ok := coverage[chain]; ok {
+			return v
 		}
+		c, err := d.opStore.DestinationCoverage(chain)
+		if err != nil {
+			d.logger.Error("Destination coverage unavailable", "chain", chain, "error", err)
+		}
+		coverage[chain] = err == nil && c.Proven
+		return coverage[chain]
+	}
+	for _, op := range ops {
 		limit := d.thresholds.ForBridgeType(op.BridgeType)
 		if now.Sub(op.Timestamp) <= limit {
 			continue
 		}
-
-		d.logger.Warn("Operation stuck",
-			"bridge_type", op.BridgeType,
-			"direction", op.Direction,
-			"nonce", op.Nonce,
-			"age", now.Sub(op.Timestamp).String(),
-		)
+		_, dst := chainsOf(op.Direction)
+		atTip := true
+		if d.indexedToTip != nil {
+			current, known := d.indexedToTip(dst)
+			atTip = current && known
+		}
+		class, err := classifyOverdue(d.opStore, &op, func(chain string) bool { return atTip && proven(chain) })
+		if err != nil {
+			d.logger.Error("Failed to classify overdue operation", "nonce", op.Nonce, "error", err)
+			continue
+		}
+		if class == arrivalExempt || class == arrivalUnverified && !atTip {
+			continue // checked again once the destination is indexed to its tip
+		}
 
 		stuckOp := op
+		// The legacy stuck status is kept for every overdue operation.
 		if err := d.opStore.MarkStuck(op.BridgeType, op.Direction, op.Nonce); err != nil {
 			d.logger.Error("Failed to mark stuck", "nonce", op.Nonce, "error", err)
 			continue
 		}
+		attrs := []any{"bridge_type", op.BridgeType, "direction", op.Direction, "nonce", op.Nonce, "age", now.Sub(op.Timestamp).String()}
+		switch class {
+		case arrivalVerified:
+			d.logger.Info("Overdue operation arrived; awaiting claim or execution", attrs...)
+			continue
+		case arrivalUnverified:
+			d.logger.Warn("Overdue operation without arrival evidence; destination coverage is not proven, so missing arrival is not established", attrs...)
+			continue
+		}
+		d.logger.Warn("Operation stuck", attrs...)
 
 		if d.alerter != nil {
 			_ = d.alerter.Send(ctx, alerter.Alert{
@@ -100,4 +134,36 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+type arrivalClass int
+
+const (
+	arrivalMissing    arrivalClass = iota // no arrival, on a destination whose evidence is complete
+	arrivalVerified                       // arrived: awaiting a claim or execution at most
+	arrivalUnverified                     // no arrival evidence, but its absence is not established
+	arrivalExempt                         // message withdrawals execute at the recipient's discretion
+)
+
+// classifyOverdue applies the settlement-first rule to an overdue
+// operation: verified arrival means it is not relay-stuck, whatever its
+// claim or execution; missing arrival needs an operation with a lifecycle
+// identity and complete destination evidence (complete(dstChain): proven
+// coverage, indexed to the tip).
+func classifyOverdue(opStore *datastore.OperationStore, op *types.BridgeOperation, complete func(chain string) bool) (arrivalClass, error) {
+	// Existing stuck rule: never executing a message is a valid recipient choice.
+	if op.BridgeType == types.BridgeTypeMessage && op.Direction == types.DirectionWithdrawal {
+		return arrivalExempt, nil
+	}
+	l, identified, err := opStore.LifecycleForOperation(op)
+	if err != nil {
+		return 0, err
+	}
+	if l != nil && l.Settlement != nil {
+		return arrivalVerified, nil
+	}
+	if _, dst := chainsOf(op.Direction); identified && complete(dst) {
+		return arrivalMissing, nil
+	}
+	return arrivalUnverified, nil
 }

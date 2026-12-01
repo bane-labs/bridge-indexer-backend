@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -37,7 +38,12 @@ type Handler struct {
 	health  *monitor.HealthAggregator
 	sync    *monitor.SyncComputer
 	symbols *tokensymbol.Resolver
+	// operational serves GET /health; nil until set (startup snapshot).
+	operational *monitor.OperationalHealthMonitor
 }
+
+// SetOperationalHealth sets the scheduled evaluator GET /health serves.
+func (h *Handler) SetOperationalHealth(m *monitor.OperationalHealthMonitor) { h.operational = m }
 
 func NewHandler(
 	store *datastore.Store,
@@ -65,19 +71,38 @@ func RegisterRoutes(e *echo.Echo, h *Handler) {
 }
 
 // GetHealth godoc
-// @Summary      Get overall bridge health
-// @Description  Returns overall health status including per-bridge health summaries
+// @Summary      Get operational bridge health
+// @Description  Returns the latest scheduled health evaluation (HEALTH_CHECK_INTERVAL_SECONDS): verdict, issues,
+// @Description  chain RPC and indexing state, pause state and operation counts per bridge, and the directional
+// @Description  sync rollup. Requests never trigger chain RPC. Always 200 with a valid body, including unhealthy,
+// @Description  paused and unknown verdicts; before the first evaluation overallStatus is unknown and checkedAt null.
+// @Description  Deprecated pre-v1 fields (status, updated_at, and bridge_type, status, deposits_paused, withdrawals_paused
+// @Description  and averages in each bridges entry) are still returned for existing consumers.
 // @Tags         health
 // @Produce      json
-// @Success      200  {object}  types.OverallHealth
-// @Failure      500  {object}  ErrorResponse
+// @Success      200  {object}  types.OperationalHealth
 // @Router       /health [get]
 func (h *Handler) GetHealth(c echo.Context) error {
-	overall, err := h.health.GetOverallHealth()
+	out := h.operational.Snapshot()
+	// Pre-v1 fields keep existing consumers working during the additive rollout.
+	legacy, err := h.health.GetOverallHealth()
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		c.Logger().Warnf("legacy health fields unavailable: %v", err)
+		return c.JSON(http.StatusOK, out)
 	}
-	return c.JSON(http.StatusOK, overall)
+	out.Status, out.UpdatedAt = legacy.Status, &legacy.UpdatedAt
+	bridges := slices.Clone(out.Bridges) // the snapshot is shared
+	for i := range legacy.Bridges {
+		lb := &legacy.Bridges[i]
+		j := slices.IndexFunc(bridges, func(b types.BridgeOperationalHealth) bool { return b.BridgeType == lb.BridgeType })
+		if j < 0 {
+			bridges = append(bridges, types.BridgeOperationalHealth{BridgeType: lb.BridgeType, Directions: []types.DirectionHealth{}})
+			j = len(bridges) - 1
+		}
+		bridges[j].BridgeHealth = lb
+	}
+	out.Bridges = bridges
+	return c.JSON(http.StatusOK, out)
 }
 
 // GetHealthBridges godoc
