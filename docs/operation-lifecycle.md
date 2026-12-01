@@ -72,7 +72,7 @@ Settlement records arrival on the destination chain. Execution records the appli
 | Executable message | Settled and not executed | Committed message execution |
 | Store-only or result message | Settled, execution inapplicable | Arrival itself satisfies the operation's delivery requirement |
 
-An execution event records that the message bridge executed the message. It does not promise that every target call succeeded. Preserve the contract's result payload. A committed execution whose result reports failure is still executed. A reverted transaction or N3 FAULT execution establishes no lifecycle transition. This follows the contracts' executable-state behavior, rather than interpreting the result as an arrival signal.
+An execution event records that the message bridge executed the message. It does not promise that every target call succeeded. Preserve the contract's result payload. A Neo X result with `success = false` (a call that was allowed to fail) is still executed, and so is any N3 return value, including `false`. A reverted transaction or N3 FAULT execution establishes no lifecycle transition. Neither does an N3 bridge call whose exception an outer script catches: the transaction may end in HALT, but the faulted call's storage changes and notifications are discarded, so no Execution event remains. This follows the contracts' executable-state behavior, rather than interpreting the result as an arrival signal.
 
 A source event alone establishes a request. This applies equally to executable, store-only, and result messages. The synthetic destination records used by the legacy implementation are bookkeeping and cannot establish arrival in the new lifecycle.
 
@@ -292,8 +292,9 @@ Store-only and result messages keep their lifecycle (final once relayed, `execut
   1. Before serving, it resets the state in `msg_result_index:v1`. Until the reconciliation completes, lookups are `incomplete`, never `complete` from an index that is possibly stale.
   2. The `records` phase sets the entry of every stored result message record.
   3. The `entries` phase deletes every entry whose result record does not name that original. Such entries are left behind by writes that did not maintain the index.
-  4. Both phases run in key order, in batches of 500 keys, with a cursor saved in the state, so the work resumes after a crash. A restart begins a new reconciliation.
-  5. It reads no chain and replays nothing. The cost is one read of every stored message record and every index entry. In production that is a few dozen of each, done within milliseconds of startup.
+  4. Both phases run in key order, in batches of 500 keys. A cursor saved in the state carries the work from one batch to the next. A restart discards it and begins a new reconciliation.
+  5. It reads no chain and replays nothing. Its cost is linear in the number of stored message records plus index entries. Lookups are `incomplete` for that long after every start, including starts where nothing changed.
+  6. While it runs, `result_messages` lists only result messages whose own record still names the message. An entry left stale by an older build is never shown, even before it is deleted.
 - **Running alongside live indexing:** live writes of this build maintain the index themselves, so a record or entry inserted behind a cursor is already correct. A batch that read a key a live write then changes fails with a conflict and is retried. Badger lets only one process open the database, so an older build never runs at the same time as this one.
 - **Supported upgrades and downgrades:** upgrading from a build without the index, downgrading to one, and returning all need no manual step. The first start of this build repairs the index, and lookups report `incomplete` until then. No key has to be deleted.
 - **Requests:** a request reads only its own records, the index entries and records of its result messages, the coverage and the reconciliation state. It never reads the chain.
