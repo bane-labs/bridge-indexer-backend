@@ -6,12 +6,14 @@ package datastore
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
 	"testing"
 	"time"
 
+	badger "github.com/dgraph-io/badger/v4"
 	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
@@ -197,5 +199,61 @@ func TestRecoveryMaintainsResultIndex(t *testing.T) {
 	mustCommit(t, os, recoveryRange("neo_x", 0, 99), RecoveryBatch{Observations: []LifecycleObservation{{msgID(types.DirectionWithdrawal, 4), FactMessageType, e, "return"}}})
 	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 4)); !slices.Equal(got, []string{"withdrawal:4:source"}) {
 		t.Fatalf("recovered: %v", got)
+	}
+}
+
+// A record stored before the index existed whose relation a live write
+// changes before the population reaches it: the live write computes the old
+// relation from the stored record, and the population then indexes only the
+// current one, never the stale one.
+func TestResultIndexLiveChangeBeforePopulation(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	store := lifecycleEvidence("neo_x", "store-3", 30)
+	store.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(8)))
+	if err := s.Set("lifecycle:v1:message:deposit:3", OperationLifecycle{Settlement: &store}); err != nil {
+		t.Fatal(err)
+	}
+	sentResult(t, os, msgID(types.DirectionDeposit, 3), n3ResultMetadata(t, 9))
+	if _, err := os.PopulateResultIndex(10, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 8)); len(got) != 0 {
+		t.Fatalf("stale relation indexed: %v", got)
+	}
+	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 9)); !slices.Equal(got, []string{"deposit:3:source"}) {
+		t.Fatalf("current relation: %v", got)
+	}
+}
+
+// The population relies on Badger's conflict detection: a batch that read a
+// record a live write changed before the batch commits fails with
+// ErrConflict (retried by retryLifecycleWrite) instead of committing an
+// index entry computed from the old record.
+func TestResultIndexBatchConflictsWithLiveWrite(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	e := lifecycleEvidence("neo_x", "send-6", 6)
+	e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(2)))
+	typ := "return"
+	if err := s.Set("lifecycle:v1:message:withdrawal:6", OperationLifecycle{MessageType: &typ, MessageTypeEvidence: &e}); err != nil {
+		t.Fatal(err)
+	}
+	batch := s.db.NewTransaction(true)
+	defer batch.Discard()
+	it := batch.NewIterator(badger.IteratorOptions{Prefix: []byte("lifecycle:v1:message:")})
+	for it.Rewind(); it.Valid(); it.Next() {
+		_ = it.Item().KeyCopy(nil)
+	}
+	it.Close()
+	if err := batch.Set([]byte(resultIndexKey(msgID(types.DirectionDeposit, 2), 6)), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	settled := lifecycleEvidence("neo_n3", "store-6", 60)
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{msgID(types.DirectionWithdrawal, 6), FactSettlement, settled, ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := batch.Commit(); !errors.Is(err, badger.ErrConflict) {
+		t.Fatalf("batch commit: %v", err)
 	}
 }
