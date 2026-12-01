@@ -13,6 +13,7 @@ import (
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
 	"github.com/nspcc-dev/neo-go/pkg/smartcontract"
 	"github.com/nspcc-dev/neo-go/pkg/util"
+	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 	"github.com/nspcc-dev/neo-go/pkg/vm/vmstate"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
@@ -30,7 +31,8 @@ type NeoXCaller func(ctx context.Context, to common.Address, data []byte) ([]byt
 // has in its destination contract's ExecutableState. Each run reads at most
 // Limit messages. It resumes from stored data (a message is pending until
 // its deadline is stored), so it needs no cursor and covers records indexed
-// before it existed. It runs in the server; HTTP handlers only read results.
+// before it existed. Retry times are in memory: a restart retries at once,
+// within Limit. It runs in the server; HTTP handlers only read results.
 type ExecutionDeadlineReader struct {
 	Store        *datastore.OperationStore
 	N3           N3Invoker
@@ -109,14 +111,14 @@ func (r *ExecutionDeadlineReader) read(ctx context.Context, c datastore.Deadline
 	)
 	switch c.Direction {
 	case types.DirectionWithdrawal: // Neo X to N3
-		chain, contract, meth, unit = "neo_n3", "0x"+r.N3Contract.StringLE(), n3ExecutableStateMethod, "ms"
+		chain, contract, meth, unit = "neo_n3", r.N3Contract.StringLE(), n3ExecutableStateMethod, "ms"
 		var res *result.Invoke
 		res, err = r.N3(ctx, r.N3Contract, meth, []smartcontract.Parameter{{Type: smartcontract.IntegerType, Value: new(big.Int).SetUint64(c.Nonce)}})
 		if err == nil {
 			st, err = decodeN3ExecutableState(res)
 		}
 	case types.DirectionDeposit: // N3 to Neo X
-		chain, contract, meth, unit = "neo_x", strings.ToLower(r.NeoXContract.Hex()), neoxExecutableStateMethod, "s"
+		chain, contract, meth, unit = "neo_x", r.NeoXContract.Hex(), neoxExecutableStateMethod, "s"
 		var out []byte
 		out, err = r.NeoX(ctx, r.NeoXContract, append(append([]byte{}, neoxExecutableStateSelector...), common.LeftPadBytes(new(big.Int).SetUint64(c.Nonce).Bytes(), 32)...))
 		if err == nil {
@@ -166,6 +168,9 @@ func decodeN3ExecutableState(res *result.Invoke) (executableState, error) {
 	if !ok {
 		return executableState{}, fmt.Errorf("getExecutableState: executed is not a boolean")
 	}
+	if f[1].Type() != stackitem.IntegerT {
+		return executableState{}, fmt.Errorf("getExecutableState: expirationTime is %s", f[1].Type())
+	}
 	v, err := f[1].TryInteger()
 	if err != nil {
 		return executableState{}, fmt.Errorf("getExecutableState expirationTime: %w", err)
@@ -186,6 +191,9 @@ func decodeNeoXExecutableState(out []byte) (executableState, error) {
 	}
 	v := new(big.Int).SetBytes(out[32:])
 	if v.Sign() == 0 {
+		if flag.Sign() != 0 {
+			return executableState{}, fmt.Errorf("getEvmExecutableState: executed without a deadline")
+		}
 		return executableState{}, nil
 	}
 	return executableState{found: true, executed: flag.Sign() == 1, value: v}, nil

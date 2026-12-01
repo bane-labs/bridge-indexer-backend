@@ -38,7 +38,7 @@ func (f *fixture) deadline(dir types.Direction, nonce uint64, at time.Time, exec
 	d := datastore.ExecutionDeadline{Deadline: at, Chain: "neo_x", Contract: "0x1212000000000000000000000000000000000009", Method: "getEvmExecutableState",
 		Value: fmt.Sprint(at.Unix()), Unit: "s", ExecutedAtRead: executedAtRead, ReadAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), SettlementTxHash: fmt.Sprintf("store-%d", nonce)}
 	if dir == types.DirectionWithdrawal {
-		d.Chain, d.Contract, d.Method, d.Value, d.Unit = "neo_n3", "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11", "getExecutableState", fmt.Sprint(at.UnixMilli()), "ms"
+		d.Chain, d.Contract, d.Method, d.Value, d.Unit = "neo_n3", "de9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11", "getExecutableState", fmt.Sprint(at.UnixMilli()), "ms"
 	}
 	if err := f.opStore.SaveExecutionDeadline(dir, nonce, d); err != nil {
 		f.t.Fatal(err)

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/nspcc-dev/neo-go/pkg/core/block"
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
 	"github.com/nspcc-dev/neo-go/pkg/smartcontract"
 	"github.com/nspcc-dev/neo-go/pkg/util"
@@ -137,7 +139,8 @@ func TestExecutionDeadlineReaderStoresRecordedDeadlines(t *testing.T) {
 			t.Fatalf("%s %d: %+v %v", want.dir, want.nonce, d, err)
 		}
 		if got := d.Deadline.Format(time.RFC3339Nano); got != want.deadline || d.Value != want.value || d.Unit != want.unit ||
-			d.ExecutedAtRead != want.executed || d.SettlementTxHash != "store-tx" || !d.ReadAt.Equal(now) {
+			d.ExecutedAtRead != want.executed || d.SettlementTxHash != "store-tx" || !d.ReadAt.Equal(now) ||
+			d.Contract != map[string]string{"ms": "de9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11", "s": "0x1212000000000000000000000000000000000009"}[want.unit] {
 			t.Fatalf("%s %d: %+v (%s)", want.dir, want.nonce, d, got)
 		}
 	}
@@ -202,6 +205,7 @@ func TestDecodeExecutableStateRejectsOtherLayouts(t *testing.T) {
 		`{"state":"HALT","stack":[{"type":"Array","value":[{"type":"Integer","value":"0"}]}]}`,
 		`{"state":"HALT","stack":[{"type":"Integer","value":"1"}]}`,
 		`{"state":"FAULT","exception":"other failure","stack":[]}`,
+		`{"state":"HALT","stack":[{"type":"Array","value":[{"type":"Integer","value":"0"},{"type":"ByteString","value":"AQ=="}]}]}`,
 	} {
 		var res result.Invoke
 		if err := json.Unmarshal([]byte(raw), &res); err != nil {
@@ -211,10 +215,23 @@ func TestDecodeExecutableStateRejectsOtherLayouts(t *testing.T) {
 			t.Errorf("%s decoded as %+v", raw, st)
 		}
 	}
-	for _, raw := range []string{strings.Repeat("0", 63) + "2" + strings.Repeat("0", 63) + "1", strings.Repeat("0", 64)} {
+	for _, raw := range []string{strings.Repeat("0", 63) + "2" + strings.Repeat("0", 63) + "1", strings.Repeat("0", 64),
+		strings.Repeat("0", 63) + "1" + strings.Repeat("0", 64)} { // executed without a deadline
 		b, _ := hex.DecodeString(raw)
 		if st, err := decodeNeoXExecutableState(b); err == nil {
 			t.Errorf("%s decoded as %+v", raw, st)
 		}
+	}
+}
+
+// Checkpoint and evidence block times use each chain's timestamp unit (N3
+// ms, Neo X s); a wrong unit would move proven coverage, and so expiry,
+// by orders of magnitude.
+func TestBlockTimeUnits(t *testing.T) {
+	if got := n3BlockTime(&block.Block{Header: block.Header{Timestamp: 1795340862146}}); !got.Equal(time.UnixMilli(1795340862146)) || got.Location() != time.UTC {
+		t.Fatalf("N3: %v", got)
+	}
+	if got := neoxBlockTime(&ethtypes.Header{Time: 1765968537}); got.Format(time.RFC3339) != "2025-12-17T10:48:57Z" {
+		t.Fatalf("Neo X: %v", got)
 	}
 }

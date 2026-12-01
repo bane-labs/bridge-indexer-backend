@@ -295,7 +295,7 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 			}
 		}
 		if idx.processor != nil {
-			decoded, err := decodeNeoXLifecycleTransaction(txLogs, idx.processor.tokenBridge, idx.processor.messageBridge, time.Unix(int64(headerCache[txLogs[0].BlockNumber].Time), 0))
+			decoded, err := decodeNeoXLifecycleTransaction(txLogs, idx.processor.tokenBridge, idx.processor.messageBridge, neoxBlockTime(headerCache[txLogs[0].BlockNumber]))
 			if err != nil {
 				return nil, nil, nil, nil, err
 			}
@@ -361,7 +361,7 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 			)
 			return nil, nil, nil, nil, fmt.Errorf("missing header for Neo X log at %d", l.BlockNumber)
 		}
-		blockTime := time.Unix(int64(header.Time), 0)
+		blockTime := neoxBlockTime(header)
 
 		op, pauseState, pErr := idx.processor.ProcessLog(l, blockTime)
 		if pErr != nil {
@@ -390,7 +390,7 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 	var lastBlockTime time.Time
 	if toHeader, ok := headerCache[to]; ok {
 		lastBlockHash = toHeader.Hash().Hex()
-		lastBlockTime = time.Unix(int64(toHeader.Time), 0).UTC()
+		lastBlockTime = neoxBlockTime(toHeader)
 	}
 
 	newState := &types.IndexerState{
@@ -678,4 +678,9 @@ func (idx *NeoXIndexer) enrichClaimTraceBlock(ctx context.Context, height uint64
 		return err
 	}
 	return idx.store.ResolveNeoXClaimTraceGap(height, block.Hash().Hex(), claims)
+}
+
+// neoxBlockTime is the block time of h: Neo X block timestamps are seconds.
+func neoxBlockTime(h *ethtypes.Header) time.Time {
+	return time.Unix(int64(h.Time), 0).UTC()
 }

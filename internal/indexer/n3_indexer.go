@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nspcc-dev/neo-go/pkg/core/block"
 	"github.com/nspcc-dev/neo-go/pkg/core/state"
 	"github.com/nspcc-dev/neo-go/pkg/core/transaction"
 	"github.com/nspcc-dev/neo-go/pkg/util"
@@ -403,7 +404,7 @@ func (idx *N3Indexer) processBlockWithLifecycle(ctx context.Context, height uint
 			Chain:           chainN3,
 			LastBlockHeight: uint64(height),
 			LastBlockHash:   blk.Hash().StringLE(),
-			LastBlockTime:   time.UnixMilli(int64(blk.Timestamp)).UTC(),
+			LastBlockTime:   n3BlockTime(blk),
 			IsSyncing:       true,
 			UpdatedAt:       time.Now(),
 		}
@@ -439,7 +440,7 @@ func (idx *N3Indexer) processBlockWithLifecycle(ctx context.Context, height uint
 				txResults[i].err = fmt.Errorf("missing or mismatched application log for %s", txHash.StringLE())
 				return
 			}
-			ops, observations, err := idx.decodeN3Executions(appLog.Executions, height, blk.Hash().StringLE(), txHash.StringLE(), time.UnixMilli(int64(blk.Timestamp)))
+			ops, observations, err := idx.decodeN3Executions(appLog.Executions, height, blk.Hash().StringLE(), txHash.StringLE(), n3BlockTime(blk))
 			txResults[i] = txResult{ops: ops, observations: observations, err: err}
 		}(i, tx)
 	}
@@ -459,7 +460,7 @@ func (idx *N3Indexer) processBlockWithLifecycle(ctx context.Context, height uint
 		Chain:           chainN3,
 		LastBlockHeight: uint64(height),
 		LastBlockHash:   blk.Hash().StringLE(),
-		LastBlockTime:   time.UnixMilli(int64(blk.Timestamp)).UTC(),
+		LastBlockTime:   n3BlockTime(blk),
 		IsSyncing:       true,
 		UpdatedAt:       time.Now(),
 	}
@@ -529,4 +530,9 @@ func (idx *N3Indexer) buildBridgeStateWriteOps(ops []*types.BridgeOperation) ([]
 		return nil, nil
 	}
 	return idx.bridgeStateStore.BuildSourceStateWriteOps(ops)
+}
+
+// n3BlockTime is the block time of blk: N3 block timestamps are milliseconds.
+func n3BlockTime(blk *block.Block) time.Time {
+	return time.UnixMilli(int64(blk.Timestamp)).UTC()
 }
