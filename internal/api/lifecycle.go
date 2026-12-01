@@ -214,16 +214,18 @@ func strPtr(s string) *string { return &s }
 
 func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	out := Operation{BridgeOperation: op, AmountFormat: types.AmountFormatFor(op.BridgeType, op.SourceChain, op.TokenContract, op.DestTokenContract)}
+	// Coverage first: evidence commits with its checkpoint, so the lifecycle
+	// read after it is at least as new, and a negative never outruns it.
+	cov, err := p.coverageOf(destinationChain(op.Direction))
+	if err != nil {
+		return out, err
+	}
 	l, identified, err := p.opStore.LifecycleForOperation(&op)
 	if err != nil {
 		return out, err
 	}
 	if l == nil {
 		l = &datastore.OperationLifecycle{}
-	}
-	cov, err := p.coverageOf(destinationChain(op.Direction))
-	if err != nil {
-		return out, err
 	}
 	if !identified {
 		// Evidence may exist under the real token pair: absence proves nothing.
