@@ -68,6 +68,7 @@ func RegisterRoutes(e *echo.Echo, h *Handler) {
 	e.GET("/operations", h.GetOperations)
 	e.GET("/operations/:nonce", h.GetOperationByNonce)
 	e.GET("/sync/instances", h.GetSyncInstances)
+	e.GET("/recovery/verification", h.GetRecoveryVerification)
 }
 
 // GetHealth godoc
@@ -304,4 +305,42 @@ func tokenSymbolIfResolved(ctx context.Context, r *tokensymbol.Resolver, chain s
 		return nil
 	}
 	return &s
+}
+
+// VerificationResponse is the N3 verification progress (#46).
+type VerificationResponse struct {
+	// Null before the first verification run.
+	Verification    *datastore.VerificationState `json:"verification" extensions:"x-nullable"`
+	BlocksPerSecond float64                      `json:"blocks_per_second"`
+	// The N3 recovery manifest status; null without a manifest.
+	Recovery *datastore.RecoveryStatus `json:"recovery" extensions:"x-nullable"`
+}
+
+// GetRecoveryVerification godoc
+// @Summary      N3 recovery verification progress
+// @Description  Progress of the opt-in N3 verification worker (N3_VERIFY_ENABLED): phase, contract-state anchor,
+// @Description  per-sequence completeness, gaps with their block brackets and scan cursors, scanned blocks and rate,
+// @Description  and the N3 recovery status (unverified, reconciled, handoff). Read-only.
+// @Tags         recovery
+// @Produce      json
+// @Success      200  {object}  VerificationResponse
+// @Failure      500  {object}  ErrorResponse
+// @Router       /recovery/verification [get]
+func (h *Handler) GetRecoveryVerification(c echo.Context) error {
+	var out VerificationResponse
+	st, err := h.opStore.GetVerificationState()
+	switch {
+	case err == nil:
+		out.Verification, out.BlocksPerSecond = st, st.BlocksPerSecond()
+	case !errors.Is(err, datastore.ErrNotFound):
+		return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
+	}
+	rs, err := h.opStore.RecoveryStatus("neo_n3")
+	switch {
+	case err == nil:
+		out.Recovery = rs
+	case !errors.Is(err, datastore.ErrNotFound):
+		return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
+	}
+	return c.JSON(http.StatusOK, out)
 }

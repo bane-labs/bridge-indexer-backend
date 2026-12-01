@@ -45,6 +45,7 @@ type appRuntime struct {
 	operational *monitor.OperationalHealthMonitor
 	server      *http.Server
 	blockCache  *blockcache.Cache
+	verify      *n3VerifyWorker
 }
 
 func loadConfig(v *viper.Viper, logger *slog.Logger) (*config.Config, error) {
@@ -93,6 +94,9 @@ func (rt *appRuntime) Close(logger *slog.Logger) {
 	}
 	if rt.n3Client != nil {
 		rt.n3Client.Close()
+	}
+	if rt.verify != nil {
+		rt.verify.client.Close()
 	}
 	if rt.store != nil {
 		if err := rt.store.Close(); err != nil {
@@ -225,6 +229,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	verify := buildN3VerifyWorker(ctx, cfg, store, opStore, logger)
 	return &appRuntime{
 		store:       store,
 		opStore:     opStore,
@@ -236,6 +241,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		operational: operational,
 		server:      server,
 		blockCache:  bc,
+		verify:      verify,
 	}, nil
 }
 
@@ -335,6 +341,12 @@ func effectiveStartBlock(startBlock, deployBlock uint64) uint64 {
 }
 
 func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRuntime, logger *slog.Logger) {
+	if rt.verify != nil {
+		go func() {
+			logger.Info("Starting N3 verification", "scan_budget_blocks", cfg.N3VerifyScanBudgetBlocks)
+			rt.verify.run(ctx, logger)
+		}()
+	}
 	go func() {
 		logger.Info("Starting N3 indexer")
 		if err := rt.n3Indexer.Start(ctx); err != nil {

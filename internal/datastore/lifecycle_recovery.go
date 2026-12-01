@@ -52,6 +52,11 @@ type RecoveryManifest struct {
 	// through an index: their positive evidence is verified, but the absence
 	// of other evidence in them is not. Merged when adjacent.
 	UnverifiedRanges []BlockRange `json:"unverified_ranges,omitempty"`
+	// ReconciledRanges were unverified ranges cleared by Reconciliation
+	// (N3 verification, #46): their blocks were not all fetched, but the
+	// facts it lists are proven complete through its anchor.
+	ReconciledRanges []BlockRange          `json:"reconciled_ranges,omitempty"`
+	Reconciliation   *ReconciliationResult `json:"reconciliation,omitempty"`
 	// Claims is the last Neo X claim reconciliation, if any.
 	Claims *ClaimReconciliationSummary `json:"claims,omitempty"`
 	// HandedOffAt is the target at which live indexing took over (recorded by
@@ -223,6 +228,9 @@ func (os *OperationStore) ExtendRecoveryTarget(chain string, height uint64, hash
 		if m.HandedOffAt != nil {
 			return errors.New("recovery was handed off to live indexing; it cannot be extended")
 		}
+		if m.Reconciliation != nil {
+			return errors.New("recovery was reconciled at its verification anchor; it cannot be extended")
+		}
 		switch {
 		case height == m.TargetHeight && hash == m.TargetHash:
 			return nil
@@ -333,6 +341,8 @@ func (os *OperationStore) RecoveryStatus(chain string) (*RecoveryStatus, error) 
 		switch {
 		case m.HandedOffAt != nil:
 			// Handed off: live indexing extends the interval; nothing to extend.
+		case m.Reconciliation != nil:
+			// Reconciled through its anchor, which live indexing has passed.
 		case h > m.TargetHeight:
 			st.Blocking = append(st.Blocking, fmt.Sprintf("live checkpoint %d is beyond target %d; extend the target to the checkpoint", h, m.TargetHeight))
 		case h < m.TargetHeight:
@@ -344,6 +354,9 @@ func (os *OperationStore) RecoveryStatus(chain string) (*RecoveryStatus, error) 
 		return nil, err
 	}
 	st.HandoffReady = st.Complete && st.LiveCheckpoint != nil && *st.LiveCheckpoint == m.TargetHeight
+	if m.Reconciliation != nil {
+		st.HandoffReady = st.Complete && st.LiveCheckpoint != nil && *st.LiveCheckpoint >= m.Reconciliation.Anchor.Height
+	}
 	return st, nil
 }
 

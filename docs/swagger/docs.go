@@ -226,6 +226,32 @@ const docTemplate = `{
                 }
             }
         },
+        "/recovery/verification": {
+            "get": {
+                "description": "Progress of the opt-in N3 verification worker (N3_VERIFY_ENABLED): phase, contract-state anchor,\nper-sequence completeness, gaps with their block brackets and scan cursors, scanned blocks and rate,\nand the N3 recovery status (unverified, reconciled, handoff). Read-only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recovery"
+                ],
+                "summary": "N3 recovery verification progress",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api.VerificationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/sync/instances": {
             "get": {
                 "description": "Returns directional sync status derived from persisted source/destination bridge state",
@@ -257,6 +283,37 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "integer"
+                },
+                "to": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.ClaimReconciliationSummary": {
+            "type": "object",
+            "properties": {
+                "claims": {
+                    "type": "integer"
+                },
+                "gaps_cleared": {
+                    "type": "boolean"
+                },
+                "outstanding": {
+                    "type": "integer"
+                },
+                "through": {
+                    "type": "integer"
+                },
+                "unresolved": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage": {
             "type": "object",
             "properties": {
@@ -274,6 +331,431 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.NeoXClaimTraceGap": {
+            "type": "object",
+            "properties": {
+                "from_height": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "description": "trace_unsupported, trace_unavailable, trace_invalid, claims_deferred",
+                    "type": "string"
+                },
+                "to_height": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.OperationIdentity": {
+            "type": "object",
+            "properties": {
+                "bridge_type": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
+                },
+                "destination_token": {
+                    "type": "string"
+                },
+                "direction": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                },
+                "nonce": {
+                    "type": "integer"
+                },
+                "source_token": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.ReconciliationResult": {
+            "type": "object",
+            "properties": {
+                "anchor": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "facts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "sequences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence"
+                    }
+                },
+                "state_at": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryManifest": {
+            "type": "object",
+            "properties": {
+                "batches": {
+                    "type": "integer"
+                },
+                "chain": {
+                    "type": "string"
+                },
+                "claims": {
+                    "description": "Claims is the last Neo X claim reconciliation, if any.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.ClaimReconciliationSummary"
+                        }
+                    ]
+                },
+                "contiguous_hash": {
+                    "type": "string"
+                },
+                "handed_off_at": {
+                    "description": "HandedOffAt is the target at which live indexing took over (recorded by\nMarkRecoveryHandoff). From then on live indexing extends the verified\ninterval contiguously, which is what lets negative conclusions be\npublished. Nil: coverage is not proven.",
+                    "type": "integer"
+                },
+                "handed_off_on": {
+                    "type": "string"
+                },
+                "implementation_ranges": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "last_batch_digest": {
+                    "type": "string"
+                },
+                "last_batch_from": {
+                    "type": "integer"
+                },
+                "located_blocks": {
+                    "description": "LocatedBlocks counts committed blocks covered through TrustedIndex\nrather than fetched individually.",
+                    "type": "integer"
+                },
+                "next_height": {
+                    "type": "integer"
+                },
+                "observations": {
+                    "type": "integer"
+                },
+                "reconciled_ranges": {
+                    "description": "ReconciledRanges were unverified ranges cleared by Reconciliation\n(N3 verification, #46): their blocks were not all fetched, but the\nfacts it lists are proven complete through its anchor.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange"
+                    }
+                },
+                "reconciliation": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.ReconciliationResult"
+                },
+                "recovered_operations": {
+                    "type": "integer"
+                },
+                "required_paths": {
+                    "description": "see baseRecoveryPaths",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "start_height": {
+                    "type": "integer"
+                },
+                "target_hash": {
+                    "type": "string"
+                },
+                "target_height": {
+                    "type": "integer"
+                },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryTarget"
+                    }
+                },
+                "trusted_index": {
+                    "description": "TrustedIndex, when set, names an index used to locate candidate\nblocks: only the blocks it lists are fetched and decoded. With\nEventFilterLocator a located range is recorded in UnverifiedRanges and\nnever counts as complete coverage. LegacyEventFilterIndex (manifests\nbegun before that) is no longer used to locate. Fixed at begin.",
+                    "type": "string"
+                },
+                "unverified_ranges": {
+                    "description": "UnverifiedRanges are committed ranges whose blocks were located\nthrough an index: their positive evidence is verified, but the absence\nof other evidence in them is not. Merged when adjacent.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange"
+                    }
+                },
+                "watched_contracts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryStatus": {
+            "type": "object",
+            "properties": {
+                "blocking": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "claim_trace_gap_blocks": {
+                    "type": "integer"
+                },
+                "claim_trace_gaps": {
+                    "description": "ClaimTraceGaps are Neo X blocks inside the recovery bounds whose\nindirect claims were not inspected.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.NeoXClaimTraceGap"
+                    }
+                },
+                "claims_deferred_blocks": {
+                    "description": "ClaimsDeferredBlocks are Neo X blocks recovered from bridge logs only\n(part of ClaimTraceGapBlocks): run claim reconciliation.",
+                    "type": "integer"
+                },
+                "complete": {
+                    "description": "Complete: every height in [start, target] is committed with no\nunresolved evidence. Only then can absence of an outcome in that\ninterval be read as not executed.",
+                    "type": "boolean"
+                },
+                "contiguous": {
+                    "type": "boolean"
+                },
+                "handoff_ready": {
+                    "description": "HandoffReady: Complete, and the live checkpoint equals the target, so\nthe normal indexer resumes at the first block after the verified\ninterval: nothing is uncovered and nothing is processed twice.",
+                    "type": "boolean"
+                },
+                "live_checkpoint": {
+                    "description": "LiveCheckpoint is the normal indexer's last committed height, if any.",
+                    "type": "integer"
+                },
+                "manifest": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryManifest"
+                },
+                "unresolved_claims": {
+                    "description": "UnresolvedClaims are N3 claims inside the bounds without a verified\npair, or Neo X token claimables consumed by an unidentified claim.",
+                    "type": "integer"
+                },
+                "unverified_blocks": {
+                    "description": "UnverifiedBlocks were located through an index (see\nRecoveryManifest.UnverifiedRanges): replayed, but not proven complete.",
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryTarget": {
+            "type": "object",
+            "properties": {
+                "hash": {
+                    "type": "string"
+                },
+                "height": {
+                    "type": "integer"
+                },
+                "set_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor": {
+            "type": "object",
+            "properties": {
+                "contracts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hash": {
+                    "type": "string"
+                },
+                "height": {
+                    "type": "integer"
+                },
+                "network": {
+                    "type": "integer"
+                },
+                "read_at": {
+                    "type": "string"
+                },
+                "through": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationGap": {
+            "type": "object",
+            "properties": {
+                "attempt_mark": {
+                    "description": "AttemptMark is the evidence progress (scanned plus candidate blocks)\nat the last known-block fetch: new evidence elsewhere allows another.",
+                    "type": "integer"
+                },
+                "attempts": {
+                    "description": "known-block fetches so far",
+                    "type": "integer"
+                },
+                "from": {
+                    "description": "inclusive block bracket",
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "identity": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.OperationIdentity"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "located": {
+                    "description": "the plugin's candidates were tried",
+                    "type": "boolean"
+                },
+                "missing": {
+                    "description": "the facts missing",
+                    "type": "string"
+                },
+                "scan_next": {
+                    "description": "ScanNext and ScanParent resume a full scan of [From, To]: the next\nheight and the hash of the block before it.",
+                    "type": "integer"
+                },
+                "scan_parent": {
+                    "type": "string"
+                },
+                "sequence": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "integer"
+                },
+                "to_nonce": {
+                    "description": "last nonce of a missing run",
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence": {
+            "type": "object",
+            "properties": {
+                "bridge_type": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType"
+                },
+                "complete": {
+                    "description": "Complete counts nonces through ContractNonce with all expected facts.",
+                    "type": "integer"
+                },
+                "contract_nonce": {
+                    "description": "ContractNonce is the contract's nonce at the anchor.",
+                    "type": "integer"
+                },
+                "direction": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                },
+                "inconsistent": {
+                    "description": "Inconsistent counts stored nonces beyond the contract's nonce at\nblocks at or below the anchor: records the contract contradicts.",
+                    "type": "integer"
+                },
+                "n3_token": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "e.g. token/withdrawal/\u003cn3 token\u003e",
+                    "type": "string"
+                },
+                "pairs": {
+                    "description": "Pairs lists the token pairs stored for this N3 token; more than one\nis an inconsistency and keeps the sequence incomplete.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationState": {
+            "type": "object",
+            "properties": {
+                "anchor": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor"
+                },
+                "budget_blocks": {
+                    "type": "integer"
+                },
+                "candidate_blocks": {
+                    "type": "integer"
+                },
+                "gaps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationGap"
+                    }
+                },
+                "inserted_operations": {
+                    "type": "integer"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "observations": {
+                    "type": "integer"
+                },
+                "open_claimables": {
+                    "description": "OpenClaimables and PendingExecutions were read from contract state:\nclaimables not yet claimed, executable messages not yet executed.",
+                    "type": "integer"
+                },
+                "pending_executions": {
+                    "type": "integer"
+                },
+                "phase": {
+                    "description": "anchoring, waiting, reconciling, resolving, blocked, failed, complete",
+                    "type": "string"
+                },
+                "refetched_blocks": {
+                    "description": "known-block gaps, outside the budget",
+                    "type": "integer"
+                },
+                "round": {
+                    "type": "integer"
+                },
+                "scan_seconds": {
+                    "type": "number"
+                },
+                "scanned_blocks": {
+                    "type": "integer"
+                },
+                "sequences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence"
+                    }
+                },
+                "started": {
+                    "type": "string"
+                },
+                "state_at": {
+                    "description": "claim and execution state reads",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor"
+                        }
+                    ]
+                },
+                "unresolved_claims": {
+                    "type": "integer"
+                },
+                "updated": {
                     "type": "string"
                 }
             }
@@ -1204,6 +1686,32 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_api.VerificationResponse": {
+            "type": "object",
+            "properties": {
+                "blocks_per_second": {
+                    "type": "number"
+                },
+                "recovery": {
+                    "description": "The N3 recovery manifest status; null without a manifest.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryStatus"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "verification": {
+                    "description": "Null before the first verification run.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationState"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         }

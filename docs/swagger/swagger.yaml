@@ -1,5 +1,25 @@
 basePath: /
 definitions:
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange:
+    properties:
+      from:
+        type: integer
+      to:
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.ClaimReconciliationSummary:
+    properties:
+      claims:
+        type: integer
+      gaps_cleared:
+        type: boolean
+      outstanding:
+        type: integer
+      through:
+        type: integer
+      unresolved:
+        type: integer
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_datastore.DestinationCoverage:
     properties:
       chain:
@@ -13,6 +33,337 @@ definitions:
       proven_through:
         type: integer
       reason:
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.NeoXClaimTraceGap:
+    properties:
+      from_height:
+        type: integer
+      reason:
+        description: trace_unsupported, trace_unavailable, trace_invalid, claims_deferred
+        type: string
+      to_height:
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.OperationIdentity:
+    properties:
+      bridge_type:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      destination_token:
+        type: string
+      direction:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+      nonce:
+        type: integer
+      source_token:
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.ReconciliationResult:
+    properties:
+      anchor:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor'
+      at:
+        type: string
+      facts:
+        items:
+          type: string
+        type: array
+      sequences:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence'
+        type: array
+      state_at:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryManifest:
+    properties:
+      batches:
+        type: integer
+      chain:
+        type: string
+      claims:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.ClaimReconciliationSummary'
+        description: Claims is the last Neo X claim reconciliation, if any.
+      contiguous_hash:
+        type: string
+      handed_off_at:
+        description: |-
+          HandedOffAt is the target at which live indexing took over (recorded by
+          MarkRecoveryHandoff). From then on live indexing extends the verified
+          interval contiguously, which is what lets negative conclusions be
+          published. Nil: coverage is not proven.
+        type: integer
+      handed_off_on:
+        type: string
+      implementation_ranges:
+        items:
+          type: string
+        type: array
+      last_batch_digest:
+        type: string
+      last_batch_from:
+        type: integer
+      located_blocks:
+        description: |-
+          LocatedBlocks counts committed blocks covered through TrustedIndex
+          rather than fetched individually.
+        type: integer
+      next_height:
+        type: integer
+      observations:
+        type: integer
+      reconciled_ranges:
+        description: |-
+          ReconciledRanges were unverified ranges cleared by Reconciliation
+          (N3 verification, #46): their blocks were not all fetched, but the
+          facts it lists are proven complete through its anchor.
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange'
+        type: array
+      reconciliation:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.ReconciliationResult'
+      recovered_operations:
+        type: integer
+      required_paths:
+        description: see baseRecoveryPaths
+        items:
+          type: string
+        type: array
+      start_height:
+        type: integer
+      target_hash:
+        type: string
+      target_height:
+        type: integer
+      targets:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryTarget'
+        type: array
+      trusted_index:
+        description: |-
+          TrustedIndex, when set, names an index used to locate candidate
+          blocks: only the blocks it lists are fetched and decoded. With
+          EventFilterLocator a located range is recorded in UnverifiedRanges and
+          never counts as complete coverage. LegacyEventFilterIndex (manifests
+          begun before that) is no longer used to locate. Fixed at begin.
+        type: string
+      unverified_ranges:
+        description: |-
+          UnverifiedRanges are committed ranges whose blocks were located
+          through an index: their positive evidence is verified, but the absence
+          of other evidence in them is not. Merged when adjacent.
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.BlockRange'
+        type: array
+      watched_contracts:
+        items:
+          type: string
+        type: array
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryStatus:
+    properties:
+      blocking:
+        items:
+          type: string
+        type: array
+      claim_trace_gap_blocks:
+        type: integer
+      claim_trace_gaps:
+        description: |-
+          ClaimTraceGaps are Neo X blocks inside the recovery bounds whose
+          indirect claims were not inspected.
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.NeoXClaimTraceGap'
+        type: array
+      claims_deferred_blocks:
+        description: |-
+          ClaimsDeferredBlocks are Neo X blocks recovered from bridge logs only
+          (part of ClaimTraceGapBlocks): run claim reconciliation.
+        type: integer
+      complete:
+        description: |-
+          Complete: every height in [start, target] is committed with no
+          unresolved evidence. Only then can absence of an outcome in that
+          interval be read as not executed.
+        type: boolean
+      contiguous:
+        type: boolean
+      handoff_ready:
+        description: |-
+          HandoffReady: Complete, and the live checkpoint equals the target, so
+          the normal indexer resumes at the first block after the verified
+          interval: nothing is uncovered and nothing is processed twice.
+        type: boolean
+      live_checkpoint:
+        description: LiveCheckpoint is the normal indexer's last committed height,
+          if any.
+        type: integer
+      manifest:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryManifest'
+      unresolved_claims:
+        description: |-
+          UnresolvedClaims are N3 claims inside the bounds without a verified
+          pair, or Neo X token claimables consumed by an unidentified claim.
+        type: integer
+      unverified_blocks:
+        description: |-
+          UnverifiedBlocks were located through an index (see
+          RecoveryManifest.UnverifiedRanges): replayed, but not proven complete.
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryTarget:
+    properties:
+      hash:
+        type: string
+      height:
+        type: integer
+      set_at:
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor:
+    properties:
+      contracts:
+        items:
+          type: string
+        type: array
+      hash:
+        type: string
+      height:
+        type: integer
+      network:
+        type: integer
+      read_at:
+        type: string
+      through:
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationGap:
+    properties:
+      attempt_mark:
+        description: |-
+          AttemptMark is the evidence progress (scanned plus candidate blocks)
+          at the last known-block fetch: new evidence elsewhere allows another.
+        type: integer
+      attempts:
+        description: known-block fetches so far
+        type: integer
+      from:
+        description: inclusive block bracket
+        type: integer
+      id:
+        type: string
+      identity:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.OperationIdentity'
+      kind:
+        type: string
+      located:
+        description: the plugin's candidates were tried
+        type: boolean
+      missing:
+        description: the facts missing
+        type: string
+      scan_next:
+        description: |-
+          ScanNext and ScanParent resume a full scan of [From, To]: the next
+          height and the hash of the block before it.
+        type: integer
+      scan_parent:
+        type: string
+      sequence:
+        type: string
+      status:
+        type: string
+      to:
+        type: integer
+      to_nonce:
+        description: last nonce of a missing run
+        type: integer
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence:
+    properties:
+      bridge_type:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeType'
+      complete:
+        description: Complete counts nonces through ContractNonce with all expected
+          facts.
+        type: integer
+      contract_nonce:
+        description: ContractNonce is the contract's nonce at the anchor.
+        type: integer
+      direction:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction'
+      inconsistent:
+        description: |-
+          Inconsistent counts stored nonces beyond the contract's nonce at
+          blocks at or below the anchor: records the contract contradicts.
+        type: integer
+      n3_token:
+        type: string
+      name:
+        description: e.g. token/withdrawal/<n3 token>
+        type: string
+      pairs:
+        description: |-
+          Pairs lists the token pairs stored for this N3 token; more than one
+          is an inconsistency and keeps the sequence incomplete.
+        items:
+          type: string
+        type: array
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationState:
+    properties:
+      anchor:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor'
+      budget_blocks:
+        type: integer
+      candidate_blocks:
+        type: integer
+      gaps:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationGap'
+        type: array
+      inserted_operations:
+        type: integer
+      last_error:
+        type: string
+      message:
+        type: string
+      observations:
+        type: integer
+      open_claimables:
+        description: |-
+          OpenClaimables and PendingExecutions were read from contract state:
+          claimables not yet claimed, executable messages not yet executed.
+        type: integer
+      pending_executions:
+        type: integer
+      phase:
+        description: anchoring, waiting, reconciling, resolving, blocked, failed,
+          complete
+        type: string
+      refetched_blocks:
+        description: known-block gaps, outside the budget
+        type: integer
+      round:
+        type: integer
+      scan_seconds:
+        type: number
+      scanned_blocks:
+        type: integer
+      sequences:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationSequence'
+        type: array
+      started:
+        type: string
+      state_at:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationAnchor'
+        description: claim and execution state reads
+      unresolved_claims:
+        type: integer
+      updated:
         type: string
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat:
@@ -713,6 +1064,21 @@ definitions:
       total:
         type: integer
     type: object
+  internal_api.VerificationResponse:
+    properties:
+      blocks_per_second:
+        type: number
+      recovery:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.RecoveryStatus'
+        description: The N3 recovery manifest status; null without a manifest.
+        x-nullable: true
+      verification:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.VerificationState'
+        description: Null before the first verification run.
+        x-nullable: true
+    type: object
 host: localhost:8080
 info:
   contact: {}
@@ -876,6 +1242,26 @@ paths:
       summary: Get operations by nonce
       tags:
       - operations
+  /recovery/verification:
+    get:
+      description: |-
+        Progress of the opt-in N3 verification worker (N3_VERIFY_ENABLED): phase, contract-state anchor,
+        per-sequence completeness, gaps with their block brackets and scan cursors, scanned blocks and rate,
+        and the N3 recovery status (unverified, reconciled, handoff). Read-only.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_api.VerificationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_api.ErrorResponse'
+      summary: N3 recovery verification progress
+      tags:
+      - recovery
   /sync/instances:
     get:
       description: Returns directional sync status derived from persisted source/destination

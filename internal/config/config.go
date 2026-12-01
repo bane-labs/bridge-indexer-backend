@@ -50,6 +50,11 @@ type rawConfig struct {
 	HealthRPCFailureSeconds      int    `mapstructure:"HEALTH_RPC_FAILURE_WINDOW_SECONDS"`
 	HealthStallSeconds           int    `mapstructure:"HEALTH_STALL_WINDOW_SECONDS"`
 	HealthRelayMinutes           int    `mapstructure:"HEALTH_RELAY_WINDOW_MINUTES"`
+	N3VerifyEnabled              bool   `mapstructure:"N3_VERIFY_ENABLED"`
+	N3VerifyRPCEndpoint          string `mapstructure:"N3_VERIFY_RPC_ENDPOINT"`
+	N3VerifyScanBudgetBlocks     int    `mapstructure:"N3_VERIFY_SCAN_BUDGET_BLOCKS"`
+	N3VerifyBatchBlocks          int    `mapstructure:"N3_VERIFY_BATCH_BLOCKS"`
+	N3VerifyConcurrency          int    `mapstructure:"N3_VERIFY_CONCURRENCY"`
 }
 
 type Config struct {
@@ -88,6 +93,12 @@ type Config struct {
 	HealthRPCFailure      time.Duration // chain tip RPC failing this long is unhealthy
 	HealthStall           time.Duration // tip ahead and no indexing progress this long is unhealthy
 	HealthRelay           time.Duration // source nonce ahead this long is degraded
+	// N3 verification worker (#46); see docs/operation-lifecycle.md.
+	N3VerifyEnabled          bool
+	N3VerifyRPCEndpoint      string // one N3 node: state reads must be consistent
+	N3VerifyScanBudgetBlocks uint64 // full-scan blocks allowed over the whole run
+	N3VerifyBatchBlocks      uint64
+	N3VerifyConcurrency      int
 }
 
 // envKeys lists all environment variable names. Used by BindEnv so that
@@ -128,6 +139,11 @@ var envKeys = []string{
 	"HEALTH_RPC_FAILURE_WINDOW_SECONDS",
 	"HEALTH_STALL_WINDOW_SECONDS",
 	"HEALTH_RELAY_WINDOW_MINUTES",
+	"N3_VERIFY_ENABLED",
+	"N3_VERIFY_RPC_ENDPOINT",
+	"N3_VERIFY_SCAN_BUDGET_BLOCKS",
+	"N3_VERIFY_BATCH_BLOCKS",
+	"N3_VERIFY_CONCURRENCY",
 }
 
 func SetDefaults(v *viper.Viper) {
@@ -155,6 +171,10 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("HEALTH_RPC_FAILURE_WINDOW_SECONDS", 120)
 	v.SetDefault("HEALTH_STALL_WINDOW_SECONDS", 300)
 	v.SetDefault("HEALTH_RELAY_WINDOW_MINUTES", 30)
+	v.SetDefault("N3_VERIFY_ENABLED", false)
+	v.SetDefault("N3_VERIFY_SCAN_BUDGET_BLOCKS", 0)
+	v.SetDefault("N3_VERIFY_BATCH_BLOCKS", 100)
+	v.SetDefault("N3_VERIFY_CONCURRENCY", 4)
 }
 
 func Load(v *viper.Viper) (*Config, error) {
@@ -201,42 +221,54 @@ func Load(v *viper.Viper) (*Config, error) {
 		}
 	}
 
+	if raw.N3VerifyEnabled && (strings.TrimSpace(raw.N3VerifyRPCEndpoint) == "" || strings.Contains(raw.N3VerifyRPCEndpoint, ",")) {
+		return nil, fmt.Errorf("N3_VERIFY_ENABLED requires exactly one N3_VERIFY_RPC_ENDPOINT")
+	}
+	if raw.N3VerifyScanBudgetBlocks < 0 || raw.N3VerifyBatchBlocks <= 0 || raw.N3VerifyConcurrency <= 0 {
+		return nil, fmt.Errorf("N3_VERIFY_SCAN_BUDGET_BLOCKS must be >= 0, N3_VERIFY_BATCH_BLOCKS and N3_VERIFY_CONCURRENCY > 0")
+	}
+
 	cfg := &Config{
-		N3RPCEndpoints:        parseCommaSeparated(raw.N3RPCEndpoints),
-		NeoXRPCEndpoints:      parseCommaSeparated(raw.NeoXRPCEndpoints),
-		CORSAllowedOrigins:    parseCommaSeparated(raw.CORSAllowedOrigins),
-		CORSAllowCredentials:  raw.CORSAllowCredentials,
-		StuckThreshold:        time.Duration(raw.StuckThresholdMinutes) * time.Minute,
-		StuckThresholdMessage: time.Duration(raw.StuckThresholdMessageMinutes) * time.Minute,
-		StuckThresholdNative:  time.Duration(raw.StuckThresholdNativeMinutes) * time.Minute,
-		StuckThresholdToken:   time.Duration(raw.StuckThresholdTokenMinutes) * time.Minute,
-		DiscordWebhookURL:     raw.DiscordWebhookURL,
-		SMTPHost:              raw.SMTPHost,
-		SMTPPort:              raw.SMTPPort,
-		SMTPUser:              raw.SMTPUser,
-		SMTPPass:              raw.SMTPPass,
-		SMTPFrom:              raw.SMTPFrom,
-		AlertRecipients:       parseCommaSeparated(raw.AlertRecipients),
-		ServerPort:            raw.ServerPort,
-		DBPath:                raw.DBPath,
-		NeoXTokenBridge:       raw.NeoXTokenBridge,
-		NeoXMessageBridge:     raw.NeoXMessageBridge,
-		N3NeoXBridge:          raw.N3NeoXBridge,
-		N3MessageBridge:       raw.N3MessageBridge,
-		N3SyncConcurrency:     raw.N3SyncConcurrency,
-		N3StartBlock:          uint64(raw.N3StartBlock),
-		N3DeployBlock:         uint64(raw.N3DeployBlock),
-		NeoXStartBlock:        uint64(raw.NeoXStartBlock),
-		NeoXDeployBlock:       uint64(raw.NeoXDeployBlock),
-		NeoXSyncConcurrency:   raw.NeoXSyncConcurrency,
-		N3RPCCallInterval:     clampDuration(raw.N3RPCCallIntervalMs),
-		NeoXRPCCallInterval:   clampDuration(raw.NeoXRPCCallIntervalMs),
-		BlockCacheDir:         raw.BlockCacheDir,
-		AutoBackfillEnabled:   raw.AutoBackfillEnabled,
-		HealthCheckInterval:   time.Duration(raw.HealthCheckIntervalSeconds) * time.Second,
-		HealthRPCFailure:      time.Duration(raw.HealthRPCFailureSeconds) * time.Second,
-		HealthStall:           time.Duration(raw.HealthStallSeconds) * time.Second,
-		HealthRelay:           time.Duration(raw.HealthRelayMinutes) * time.Minute,
+		N3RPCEndpoints:           parseCommaSeparated(raw.N3RPCEndpoints),
+		NeoXRPCEndpoints:         parseCommaSeparated(raw.NeoXRPCEndpoints),
+		CORSAllowedOrigins:       parseCommaSeparated(raw.CORSAllowedOrigins),
+		CORSAllowCredentials:     raw.CORSAllowCredentials,
+		StuckThreshold:           time.Duration(raw.StuckThresholdMinutes) * time.Minute,
+		StuckThresholdMessage:    time.Duration(raw.StuckThresholdMessageMinutes) * time.Minute,
+		StuckThresholdNative:     time.Duration(raw.StuckThresholdNativeMinutes) * time.Minute,
+		StuckThresholdToken:      time.Duration(raw.StuckThresholdTokenMinutes) * time.Minute,
+		DiscordWebhookURL:        raw.DiscordWebhookURL,
+		SMTPHost:                 raw.SMTPHost,
+		SMTPPort:                 raw.SMTPPort,
+		SMTPUser:                 raw.SMTPUser,
+		SMTPPass:                 raw.SMTPPass,
+		SMTPFrom:                 raw.SMTPFrom,
+		AlertRecipients:          parseCommaSeparated(raw.AlertRecipients),
+		ServerPort:               raw.ServerPort,
+		DBPath:                   raw.DBPath,
+		NeoXTokenBridge:          raw.NeoXTokenBridge,
+		NeoXMessageBridge:        raw.NeoXMessageBridge,
+		N3NeoXBridge:             raw.N3NeoXBridge,
+		N3MessageBridge:          raw.N3MessageBridge,
+		N3SyncConcurrency:        raw.N3SyncConcurrency,
+		N3StartBlock:             uint64(raw.N3StartBlock),
+		N3DeployBlock:            uint64(raw.N3DeployBlock),
+		NeoXStartBlock:           uint64(raw.NeoXStartBlock),
+		NeoXDeployBlock:          uint64(raw.NeoXDeployBlock),
+		NeoXSyncConcurrency:      raw.NeoXSyncConcurrency,
+		N3RPCCallInterval:        clampDuration(raw.N3RPCCallIntervalMs),
+		NeoXRPCCallInterval:      clampDuration(raw.NeoXRPCCallIntervalMs),
+		BlockCacheDir:            raw.BlockCacheDir,
+		AutoBackfillEnabled:      raw.AutoBackfillEnabled,
+		HealthCheckInterval:      time.Duration(raw.HealthCheckIntervalSeconds) * time.Second,
+		HealthRPCFailure:         time.Duration(raw.HealthRPCFailureSeconds) * time.Second,
+		HealthStall:              time.Duration(raw.HealthStallSeconds) * time.Second,
+		HealthRelay:              time.Duration(raw.HealthRelayMinutes) * time.Minute,
+		N3VerifyEnabled:          raw.N3VerifyEnabled,
+		N3VerifyRPCEndpoint:      strings.TrimSpace(raw.N3VerifyRPCEndpoint),
+		N3VerifyScanBudgetBlocks: uint64(raw.N3VerifyScanBudgetBlocks),
+		N3VerifyBatchBlocks:      uint64(raw.N3VerifyBatchBlocks),
+		N3VerifyConcurrency:      raw.N3VerifyConcurrency,
 	}
 
 	return cfg, nil

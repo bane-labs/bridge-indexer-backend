@@ -109,6 +109,7 @@ named chain. The live checkpoint is never changed. See docs/operation-lifecycle.
 	status.Flags().BoolVar(&recoverFlags.json, "json", false, "print JSON")
 
 	cmd.AddCommand(begin, extend, run, claims, handoff, status)
+	cmd.AddCommand(newVerifyPreflightCommand())
 	return cmd
 }
 

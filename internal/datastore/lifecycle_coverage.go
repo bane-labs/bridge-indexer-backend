@@ -10,9 +10,10 @@ import (
 )
 
 // MarkRecoveryHandoff records that live indexing takes over at the verified
-// recovery target. It requires a handoff-ready status (complete through the
-// target, no claim gap or unresolved claim, live checkpoint equal to the
-// target) and a replay that started at or before deployHeight, the first
+// recovery target, or at the anchor of a reconciled N3 manifest. It requires
+// a handoff-ready status (complete through the target, no claim gap or
+// unresolved claim, live checkpoint equal to the target, or at or past the
+// reconciliation anchor) and a replay that started at or before deployHeight, the first
 // height at which the chain's bridge contracts could hold an operation's
 // destination evidence. Run it immediately before restarting the server.
 func (os *OperationStore) MarkRecoveryHandoff(chain string, deployHeight uint64) (*RecoveryManifest, error) {
@@ -37,15 +38,22 @@ func (os *OperationStore) MarkRecoveryHandoff(chain string, deployHeight uint64)
 		if err := n3Read(txn, indexerStateKey(chain), &live); err != nil {
 			return err
 		}
-		// Nothing may have moved since the status was computed.
-		if cur.NextHeight != m.NextHeight || cur.TargetHeight != m.TargetHeight || live.LastBlockHeight != cur.TargetHeight {
+		// Nothing may have moved since the status was computed. A reconciled
+		// manifest hands off at its anchor, which live indexing has passed:
+		// the reconciliation proves its facts through the anchor, and live
+		// indexing continues contiguously from its checkpoint.
+		t := cur.TargetHeight
+		if cur.Reconciliation != nil {
+			t = cur.Reconciliation.Anchor.Height
+		}
+		if cur.NextHeight != m.NextHeight || cur.TargetHeight != m.TargetHeight || live.LastBlockHeight < t ||
+			cur.Reconciliation == nil && live.LastBlockHeight != t {
 			return errors.New("recovery or live state changed; recheck the status")
 		}
 		if cur.HandedOffAt != nil {
 			out = *cur
 			return nil
 		}
-		t := cur.TargetHeight
 		now := time.Now().UTC()
 		cur.HandedOffAt, cur.HandedOffOn = &t, &now
 		out = *cur

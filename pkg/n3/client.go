@@ -206,6 +206,35 @@ func (c *Client) GetBlockCount(ctx context.Context) (uint32, error) {
 	})
 }
 
+// GetBlockHash returns the hash of the block at index (LE, no prefix).
+func (c *Client) GetBlockHash(ctx context.Context, index uint32) (string, error) {
+	h, err := retry(c, ctx, func(rpc *rpcclient.Client) (util.Uint256, error) { return rpc.GetBlockHash(index) })
+	if err != nil {
+		return "", err
+	}
+	return h.StringLE(), nil
+}
+
+// FindStorage lists a contract's current storage items under prefix (keys
+// include the prefix), following pagination.
+func (c *Client) FindStorage(ctx context.Context, contract util.Uint160, prefix []byte) ([]result.KeyValue, error) {
+	var out []result.KeyValue
+	start := 0
+	for {
+		page, err := retry(c, ctx, func(rpc *rpcclient.Client) (result.FindStorage, error) {
+			return rpc.FindStorageByHash(contract, prefix, &start)
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Results...)
+		if !page.Truncated {
+			return out, nil
+		}
+		start = page.Next
+	}
+}
+
 // InvokeFunction runs a read-only contract call at the current height.
 func (c *Client) InvokeFunction(ctx context.Context, contract util.Uint160, method string, params []smartcontract.Parameter) (*result.Invoke, error) {
 	return retry(c, ctx, func(rpc *rpcclient.Client) (*result.Invoke, error) {
