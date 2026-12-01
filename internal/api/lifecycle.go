@@ -37,6 +37,22 @@ type Operation struct {
 	ExecutionStatus *string `json:"executionStatus,omitempty" enums:"executed,not_executed" extensions:"x-nullable"`
 	// Distribution, claim or message execution transaction; null unless executed.
 	ExecutionTxHash *string `json:"execution_tx_hash,omitempty" extensions:"x-nullable"`
+	// Whether the operation can still execute; always present. "executed"
+	// (executionStatus executed, also after the deadline); "open" (not
+	// executed and the request time is at or before executionDeadline);
+	// "expired" (not executed, and indexed destination coverage reaches a
+	// block after executionDeadline, so it can no longer execute); "unknown"
+	// (execution, the deadline or expiry not established: coverage not
+	// proven, not arrived, deadline not read yet, or the deadline passed but
+	// coverage does not reach it yet); "not_applicable" (assets, store and
+	// result messages). Never derived from the clock alone.
+	ExecutionAvailability string `json:"executionAvailability" enums:"executed,open,expired,unknown,not_applicable"`
+	// The execution deadline the destination contract recorded for this
+	// message when it arrived (its ExecutableState; N3 keeps milliseconds).
+	// Execution is accepted in a block whose time is at or before it. Null
+	// when execution does not apply; absent when unknown. Provenance:
+	// lifecycle.execution_deadline.
+	ExecutionDeadline *time.Time `json:"executionDeadline,omitempty" format:"date-time" extensions:"x-nullable"`
 	// Present for message operations.
 	Message *MessageInfo `json:"message,omitempty"`
 	// How to render the raw amount. Absent: unknown (messages, unlisted or
@@ -46,6 +62,7 @@ type Operation struct {
 	Lifecycle LifecycleInfo `json:"lifecycle"`
 
 	executionNotApplicable bool
+	deadlineNotApplicable  bool
 }
 
 // MessageInfo describes a message operation.
@@ -94,6 +111,8 @@ type LifecycleInfo struct {
 	Claim *Evidence `json:"claim" extensions:"x-nullable"`
 	// Committed message execution with its result, or null.
 	Execution *Evidence `json:"execution" extensions:"x-nullable"`
+	// Where executionDeadline was read, or null.
+	ExecutionDeadline *datastore.ExecutionDeadline `json:"execution_deadline" extensions:"x-nullable"`
 	// Destination-chain coverage: negative conclusions are published only
 	// when proven.
 	Coverage datastore.DestinationCoverage `json:"coverage"`
@@ -137,6 +156,9 @@ func (o Operation) MarshalJSON() ([]byte, error) {
 			}
 		}
 	}
+	if o.deadlineNotApplicable {
+		m["executionDeadline"] = null
+	}
 	if o.executionNotApplicable {
 		m["executionStatus"], m["execution_tx_hash"] = null, null
 	} else if o.ExecutionStatus != nil {
@@ -173,6 +195,7 @@ type projector struct {
 	n3Read   bool
 	neoxGaps []datastore.NeoXClaimTraceGap // read once per request, on first need
 	gapsRead bool
+	now      time.Time // request time: reference for an open execution window
 }
 
 func (p *projector) coverageOf(chain string) (datastore.DestinationCoverage, error) {
@@ -191,16 +214,18 @@ func strPtr(s string) *string { return &s }
 
 func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	out := Operation{BridgeOperation: op, AmountFormat: types.AmountFormatFor(op.BridgeType, op.SourceChain, op.TokenContract, op.DestTokenContract)}
+	// Coverage first: evidence commits with its checkpoint, so the lifecycle
+	// read after it is at least as new, and a negative never outruns it.
+	cov, err := p.coverageOf(destinationChain(op.Direction))
+	if err != nil {
+		return out, err
+	}
 	l, identified, err := p.opStore.LifecycleForOperation(&op)
 	if err != nil {
 		return out, err
 	}
 	if l == nil {
 		l = &datastore.OperationLifecycle{}
-	}
-	cov, err := p.coverageOf(destinationChain(op.Direction))
-	if err != nil {
-		return out, err
 	}
 	if !identified {
 		// Evidence may exist under the real token pair: absence proves nothing.
@@ -277,7 +302,46 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 			out.Lifecycle.Unknown = append(out.Lifecycle.Unknown, "executionStatus")
 		}
 	}
-	return out, nil
+	return out, p.executionAvailability(&out, op, l, cov)
+}
+
+// executionAvailability projects whether an executable message can still
+// execute. Its deadline is the one the destination contract recorded for
+// the message (stored by the deadline reader, never read here), and the
+// contract rejects execution in a block whose time is after it. Expired
+// therefore needs proof that no execution happened up to that block:
+// coverage proven through a block after the deadline. The clock only keeps
+// a window open.
+func (p *projector) executionAvailability(out *Operation, op types.BridgeOperation, l *datastore.OperationLifecycle, cov datastore.DestinationCoverage) error {
+	if op.BridgeType != types.BridgeTypeMessage || out.executionNotApplicable {
+		out.ExecutionAvailability, out.deadlineNotApplicable = "not_applicable", true
+		return nil
+	}
+	d, err := p.opStore.GetExecutionDeadline(op.Direction, op.Nonce)
+	if err != nil {
+		return err
+	}
+	if d != nil {
+		at := d.Deadline
+		out.ExecutionDeadline, out.Lifecycle.ExecutionDeadline = &at, d
+	} else {
+		out.Lifecycle.Unknown = append(out.Lifecycle.Unknown, "executionDeadline")
+	}
+	switch {
+	case out.ExecutionStatus != nil && *out.ExecutionStatus == "executed":
+		out.ExecutionAvailability = "executed"
+	case out.ExecutionStatus == nil || l.Settlement == nil || d == nil || d.ExecutedAtRead:
+		// Unknown execution, not arrived (no deadline yet), deadline not read,
+		// or the contract reports an execution that is not indexed.
+		out.ExecutionAvailability = "unknown"
+	case cov.ProvenThroughTime != nil && cov.ProvenThroughTime.After(d.Deadline):
+		out.ExecutionAvailability = "expired"
+	case !p.now.After(d.Deadline):
+		out.ExecutionAvailability = "open"
+	default: // past the deadline, but coverage does not reach it yet
+		out.ExecutionAvailability = "unknown"
+	}
+	return nil
 }
 
 // claimCoverage reports whether the absence of a claim after the claimable

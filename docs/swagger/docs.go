@@ -112,7 +112,7 @@ const docTemplate = `{
         },
         "/operations": {
             "get": {
-                "description": "Returns bridge operations with optional filtering by type, direction, status, and pagination.\nEach operation keeps every legacy field and adds the lifecycle projection: settlementStatus,\nsettledAt, settlement_tx_hash, executionStatus, execution_tx_hash, message and lifecycle.\nA projection field is present only when verified evidence or proven coverage establishes it;\nabsent means unknown (listed in lifecycle.unknown). executionStatus is null when execution\ndoes not apply (store and result messages).",
+                "description": "Returns bridge operations with optional filtering by type, direction, status, and pagination.\nEach operation keeps every legacy field and adds the lifecycle projection: settlementStatus,\nsettledAt, settlement_tx_hash, executionStatus, execution_tx_hash, message and lifecycle.\nA projection field is present only when verified evidence or proven coverage establishes it;\nabsent means unknown (listed in lifecycle.unknown). executionStatus is null when execution\ndoes not apply (store and result messages).\nexecutionAvailability says whether an unexecuted executable message can still execute:\n\"open\" until the executionDeadline its destination contract recorded, \"expired\" once indexed\ndestination blocks after the deadline show no execution, otherwise \"unknown\"; \"executed\" when\nexecutionStatus is executed (also after the deadline); \"not_applicable\" for assets, store and\nresult messages.",
                 "produces": [
                     "application/json"
                 ],
@@ -330,7 +330,51 @@ const docTemplate = `{
                 "proven_through": {
                     "type": "integer"
                 },
+                "proven_through_time": {
+                    "description": "Block time of proven_through, when its checkpoint recorded one. Absent\ndestination evidence is proven up to this time.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_datastore.ExecutionDeadline": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "description": "destination chain: neo_n3 or neo_x",
+                    "type": "string"
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "deadline": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "executed_at_read": {
+                    "description": "The contract's executed flag at the read; diagnostic only, execution\nitself is established by indexed evidence.",
+                    "type": "boolean"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "read_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "settlement_tx_hash": {
+                    "description": "The destination transaction that stored the message and the deadline.",
+                    "type": "string"
+                },
+                "unit": {
+                    "description": "ms (N3) or s (Neo X)",
+                    "type": "string"
+                },
+                "value": {
+                    "description": "raw contract value, decimal",
                     "type": "string"
                 }
             }
@@ -1171,6 +1215,11 @@ const docTemplate = `{
                 "last_block_height": {
                     "type": "integer"
                 },
+                "last_block_time": {
+                    "description": "Block time of last_block_height. Absent in checkpoints saved before it existed.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "updated_at": {
                     "type": "string"
                 }
@@ -1492,6 +1541,15 @@ const docTemplate = `{
                     ],
                     "x-nullable": true
                 },
+                "execution_deadline": {
+                    "description": "Where executionDeadline was read, or null.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_datastore.ExecutionDeadline"
+                        }
+                    ],
+                    "x-nullable": true
+                },
                 "settlement": {
                     "description": "Destination arrival (relay) observation, or null.",
                     "allOf": [
@@ -1615,6 +1673,23 @@ const docTemplate = `{
                 },
                 "direction": {
                     "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Direction"
+                },
+                "executionAvailability": {
+                    "description": "Whether the operation can still execute; always present. \"executed\"\n(executionStatus executed, also after the deadline); \"open\" (not\nexecuted and the request time is at or before executionDeadline);\n\"expired\" (not executed, and indexed destination coverage reaches a\nblock after executionDeadline, so it can no longer execute); \"unknown\"\n(execution, the deadline or expiry not established: coverage not\nproven, not arrived, deadline not read yet, or the deadline passed but\ncoverage does not reach it yet); \"not_applicable\" (assets, store and\nresult messages). Never derived from the clock alone.",
+                    "type": "string",
+                    "enum": [
+                        "executed",
+                        "open",
+                        "expired",
+                        "unknown",
+                        "not_applicable"
+                    ]
+                },
+                "executionDeadline": {
+                    "description": "The execution deadline the destination contract recorded for this\nmessage when it arrived (its ExecutableState; N3 keeps milliseconds).\nExecution is accepted in a block whose time is at or before it. Null\nwhen execution does not apply; absent when unknown. Provenance:\nlifecycle.execution_deadline.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 },
                 "executionStatus": {
                     "description": "\"executed\", \"not_executed\", or null for store/result messages. Absent: unknown.",

@@ -23,13 +23,14 @@ import (
 type fixture struct {
 	t       *testing.T
 	e       *echo.Echo
+	h       *Handler
 	store   *datastore.Store
 	opStore *datastore.OperationStore
 }
 
 func newFixture(t *testing.T) *fixture {
 	e, h, opStore := setup(t)
-	return &fixture{t: t, e: e, store: h.store, opStore: opStore}
+	return &fixture{t: t, e: e, h: h, store: h.store, opStore: opStore}
 }
 
 func strp(s string) *string { return &s }
@@ -311,7 +312,7 @@ func TestProjectionMessageTypesAndExecution(t *testing.T) {
 	f.observe(datastore.LifecycleObservation{Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 6},
 		Fact: datastore.FactExecution, Evidence: evidence("neo_x", "exec-6", 26, `{"success":true,"return_data":"0x"}`)})
 	if op := f.get(6)[0]; op["executionStatus"] != "executed" || op["execution_tx_hash"] != "exec-6" || op["message"].(map[string]any)["type"] != nil ||
-		!slices.Equal(unknown(op), []string{"settlementStatus", "message.raw_hex", "message.type"}) {
+		!slices.Equal(unknown(op), []string{"settlementStatus", "message.raw_hex", "message.type", "executionDeadline"}) || op["executionAvailability"] != "executed" {
 		t.Fatalf("execution without type evidence: %v", op)
 	}
 	none := f.get(5)[0]

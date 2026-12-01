@@ -74,6 +74,9 @@ type DestinationCoverage struct {
 	Chain         string `json:"chain"`
 	Proven        bool   `json:"proven"`
 	ProvenThrough uint64 `json:"proven_through"`
+	// Block time of proven_through, when its checkpoint recorded one. Absent
+	// destination evidence is proven up to this time.
+	ProvenThroughTime *time.Time `json:"proven_through_time,omitempty" format:"date-time"`
 	// Deprecated: never set; index-located ranges do not count as coverage.
 	IndexTrusted bool `json:"index_trusted,omitempty"` // shortcut: kept for API compatibility; remove with the legacy-field cleanup
 
@@ -114,6 +117,10 @@ func (os *OperationStore) DestinationCoverage(chain string) (DestinationCoverage
 		return c, nil
 	}
 	c.Proven, c.ProvenThrough = true, live.LastBlockHeight
+	if !live.LastBlockTime.IsZero() {
+		t := live.LastBlockTime.UTC()
+		c.ProvenThroughTime = &t
+	}
 	return c, nil
 }
 

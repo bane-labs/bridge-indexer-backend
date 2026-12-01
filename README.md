@@ -209,6 +209,8 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 - `GET /operations` - Filter by bridge type, direction (deposit/withdrawal), status (pending/completed/stuck)
 - `GET /operations/{nonce}` - Full lifecycle view of a specific nonce
 
+`executionAvailability` (`executed`, `open`, `expired`, `unknown`, `not_applicable`) and `executionDeadline` say whether an unexecuted executable message can still execute, from the deadline its destination contract recorded for it. A bounded in-server reader stores each arrived executable message's deadline once (up to 20 contract reads a minute); requests never call a chain. See the [lifecycle specification](docs/operation-lifecycle.md#execution-deadline-and-availability).
+
 ## Architecture
 
 ### Project Structure
@@ -323,7 +325,7 @@ If every direction is confirmed paused the verdict is `paused`; otherwise `unhea
   | `overdue` | Not arrived past the relay threshold, and the destination chain's evidence is complete (history verified, indexed to its tip) | Investigate the relayer; on a paused direction or token pair, check the pause first (it may block arrival): no health issue and no alert there |
   | `unverified` | Past the relay threshold without arrival evidence, but the destination evidence is incomplete (unverified history, indexing behind, or a record without a lifecycle identity) | None unless verification shows it missing; whether it arrived is unknown |
 
-  Arrived operations are excluded from relay counts. Their execution or claim outcome, including expiry, is shown in operation history (`settlementStatus`, `executionStatus`, `lifecycle`), not in health. Relay is owed for every type and direction, messages included, with one gap: Neo X to N3 store-only and result messages are stored completed when sent, so one that is never relayed is not counted (a follow-up). `stuck` and `stuckUnverified` are the sums of `overdue` and `unverified` over both directions. The deprecated `pending` counts the legacy pending status, which includes operations that already arrived, so it is not a relay measure. Incomplete historical coverage (N3 recovered with the event-filter locator, #46) never yields an overdue relay.
+  Arrived operations are excluded from relay counts. See operation history for recorded execution or claim outcomes. Health does not report them; operation history has them in `settlementStatus`, `executionStatus`, `executionAvailability` and `lifecycle`. Relay is owed for every type and direction, messages included, with one gap: Neo X to N3 store-only and result messages are stored completed when sent, so one that is never relayed is not counted (a follow-up). `stuck` and `stuckUnverified` are the sums of `overdue` and `unverified` over both directions. The deprecated `pending` counts the legacy pending status, which includes operations that already arrived, so it is not a relay measure. Incomplete historical coverage (N3 recovered with the event-filter locator, #46) never yields an overdue relay.
 - Times since a condition began, and the live-indexing start used for completeness, are kept in memory and restart with the process.
 
 ## Monitoring & Alerting Logic
