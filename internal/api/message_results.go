@@ -134,11 +134,6 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 		if err != nil {
 			return err
 		}
-		if typ == "" && len(refs) == 0 {
-			return nil // type unknown and nothing answers it
-		}
-		// A message that result messages answer was executable: only an
-		// executed message's stored result can be sent back.
 		rm := &ResultMessages{Lookup: "complete", SearchedChain: cov.Chain, Items: []ResultMessage{}}
 		switch {
 		case !st.Complete:
@@ -150,12 +145,19 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 			rm.SearchedThrough = &h
 		}
 		for _, r := range refs {
-			item := ResultMessage{Direction: r.Identity.Direction, Nonce: r.Identity.Nonce, MetadataSource: r.MetadataSource}
-			if item.Found, err = p.hasOperation(r.Identity); err != nil {
-				return err
-			}
 			rl, err := p.opStore.GetLifecycle(r.Identity)
 			if err != nil && !errors.Is(err, datastore.ErrNotFound) {
+				return err
+			}
+			// The index can hold entries an older build left stale until the
+			// reconciliation removes them: list only what the result
+			// message's own record still names.
+			rel := datastore.ResultRelationOf(r.Identity, rl)
+			if rel == nil || rel.Original != id {
+				continue
+			}
+			item := ResultMessage{Direction: r.Identity.Direction, Nonce: r.Identity.Nonce, MetadataSource: rel.MetadataSource}
+			if item.Found, err = p.hasOperation(r.Identity); err != nil {
 				return err
 			}
 			switch {
@@ -166,6 +168,12 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 				item.SettlementStatus = strPtr("not_settled")
 			}
 			rm.Items = append(rm.Items, item)
+		}
+		// A message that result messages answer was executable (only an
+		// executed message's stored result can be sent back); with the type
+		// unknown and none answering it, nothing is claimed.
+		if typ == "" && len(rm.Items) == 0 {
+			return nil
 		}
 		out.Message.ResultMessages = rm
 	case "return":

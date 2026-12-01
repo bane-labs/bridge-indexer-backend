@@ -115,7 +115,7 @@ func items(t *testing.T, msg map[string]any) []string {
 
 // Both directions of the relation, multiple result messages, an unrelated
 // message with the same nonce, a missing original, and lookup completeness
-// from the index population and the result chain's coverage.
+// from the index reconciliation and the result chain's coverage.
 func TestResultMessageRelations(t *testing.T) {
 	f := newFixture(t)
 	w, d := types.DirectionWithdrawal, types.DirectionDeposit
@@ -146,7 +146,7 @@ func TestResultMessageRelations(t *testing.T) {
 	}
 	rm := m["result_messages"].(map[string]any)
 	if rm["lookup"] != "incomplete" || rm["lookup_reason"] != "result message index is being reconciled with the stored records" || rm["searched_chain"] != "neo_x" || rm["searched_through"] != nil {
-		t.Fatalf("before population: %v", rm)
+		t.Fatalf("before reconciliation: %v", rm)
 	}
 	// Live writes are indexed already; the lookup is only marked incomplete.
 	// Arrival evidence is settled; a missing arrival stays unknown without
@@ -173,12 +173,28 @@ func TestResultMessageRelations(t *testing.T) {
 	}
 	// A restart resets the index state before serving: until it is
 	// reconciled again (an older build may have run), the lookup is not
-	// claimed complete.
+	// claimed complete. Entries an older build left stale (here: one whose
+	// result record does not exist, and result 9's entry under the wrong
+	// original) are never listed, even before the reconciliation removes
+	// them.
 	if err := f.opStore.ResetResultIndex(time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if rm := f.messageOf(5, d)["result_messages"].(map[string]any); rm["lookup"] != "incomplete" || rm["searched_through"] != nil {
+	for _, stale := range []string{"msg_result:v1:deposit:5:99", "msg_result:v1:deposit:6:9"} {
+		if err := f.store.Set(stale, map[string]string{"metadata_source": "source"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m = f.messageOf(5, d)
+	if rm := m["result_messages"].(map[string]any); rm["lookup"] != "incomplete" || rm["searched_through"] != nil {
 		t.Fatalf("after reset: %v", rm)
+	}
+	if got := items(t, m); !slices.Equal(got, []string{"withdrawal:9:true:settled", "withdrawal:10:true:not_settled"}) {
+		t.Fatalf("stale entries listed: %v", got)
+	}
+	f.op(types.BridgeTypeMessage, d, 6, "", "", types.StatusPending)
+	if rm := f.messageOf(6, d)["result_messages"]; rm != nil {
+		t.Fatalf("stale entry for an untyped message: %v", rm)
 	}
 	f.reconciled()
 	if rm := f.messageOf(5, d)["result_messages"].(map[string]any); rm["lookup"] != "complete" {
