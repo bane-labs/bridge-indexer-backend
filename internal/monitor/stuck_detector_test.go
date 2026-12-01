@@ -47,7 +47,7 @@ func TestStuckDetectorAlerts(t *testing.T) {
 			}
 		}
 	}
-	// Arrived, awaiting a claim: no relay-stuck alert.
+	// Arrived (claimable, not claimed): no relay-stuck alert.
 	save(1)
 	ev := datastore.LifecycleEvidence{Kind: "event", Chain: "neo_x", Contract: "bridge", BlockHeight: 50, BlockHash: "b50", TxHash: "relay", ObservedAt: t0, Position: "1",
 		Payload: json.RawMessage(`{"root":"r"}`)}

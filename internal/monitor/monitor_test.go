@@ -143,7 +143,9 @@ func TestStuckDetector_NativeUsesCustomThreshold(t *testing.T) {
 	}
 }
 
-func TestStuckDetector_SkipsMessageStoreOnlyPending(t *testing.T) {
+// A message withdrawal without arrival evidence on unproven N3 coverage stays
+// pending: missing arrival is not established.
+func TestStuckDetector_KeepsUnverifiedMessageWithdrawalPending(t *testing.T) {
 	_, opStore := newTestStore(t)
 	so := types.AMBMessageTypeStoreOnly
 	op := &types.BridgeOperation{

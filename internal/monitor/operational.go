@@ -24,6 +24,10 @@ type OperationalHealthConfig struct {
 	RPCFailureWindow time.Duration // tip RPC failing this long: unhealthy
 	StallWindow      time.Duration // tip ahead, no indexing progress this long: unhealthy
 	RelayWindow      time.Duration // source ahead with no relay progress this long: degraded
+	// RelayAfter is the relay threshold per bridge type (the stuck
+	// threshold): an operation not arrived by then is overdue or unverified.
+	// Nil means no threshold: nothing counts as awaiting.
+	RelayAfter func(types.BridgeType) time.Duration
 }
 
 const (
@@ -361,7 +365,14 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 	}
 	m.ahead = ahead
 
-	// Operations.
+	// Relay obligations, from lifecycle evidence. An operation that has not
+	// arrived is in the legacy pending or stuck status (a legacy completion
+	// needs a destination event), so the status index bounds the candidates;
+	// arrival itself is read from the settlement evidence. Exception: Neo X
+	// to N3 store-only and result messages are stored completed when sent
+	// (no execution expected), so they are never candidates and an unrelayed
+	// one is not counted.
+	destComplete := func(dst string) bool { return proven[dst] && indexing[dst] == "current" }
 	for i := range h.Bridges {
 		b := &h.Bridges[i]
 		bt := b.BridgeType
@@ -369,50 +380,80 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 		if b.Pending, err = m.opStore.CountOperations(datastore.OperationFilter{BridgeType: &bt, Status: &pending}); err != nil {
 			return nil, err
 		}
-		status := types.StatusStuck
-		ops, _, err := m.opStore.ListOperations(datastore.OperationFilter{BridgeType: &bt, Status: &status})
-		if err != nil {
-			return nil, err
+		var after time.Duration
+		if m.cfg.RelayAfter != nil {
+			after = m.cfg.RelayAfter(bt)
 		}
-		stuck, unverified := map[types.Direction]int{}, map[types.Direction]int{}
 		affecting, affectingUnverified := map[types.Direction]int{}, map[types.Direction]int{}
-		for j := range ops {
-			op := &ops[j]
-			class, err := classifyOverdue(m.opStore, op, func(dst string) bool { return proven[dst] && indexing[dst] == "current" })
+		for _, status := range []types.OperationStatus{types.StatusPending, types.StatusStuck} {
+			ops, _, err := m.opStore.ListOperations(datastore.OperationFilter{BridgeType: &bt, Status: &status})
 			if err != nil {
 				return nil, err
 			}
-			src, dst := chainsOf(op.Direction)
-			isOpen, _ := instanceOpen(bt, op.Direction, datastore.BuildInstanceID(string(bt), src, dst, op.TokenContract, op.DestTokenContract), op.TokenContract, op.DestTokenContract)
-			switch class {
-			case arrivalMissing:
-				stuck[op.Direction]++
-				if isOpen {
-					affecting[op.Direction]++
+			for j := range ops {
+				op := &ops[j]
+				class, err := classifyOverdue(m.opStore, op, destComplete)
+				if err != nil {
+					return nil, err
 				}
-			case arrivalUnverified:
-				unverified[op.Direction]++
-				if isOpen {
-					affectingUnverified[op.Direction]++
+				if class == arrivalVerified {
+					continue // arrived: excluded from relay counts, whatever its claim or execution outcome
+				}
+				d := &b.Directions[dirIndex(op.Direction)].Relay
+				if now.Sub(op.Timestamp) <= after { // the stuck detector's boundary too
+					d.Awaiting++
+					continue
+				}
+				src, dst := chainsOf(op.Direction)
+				isOpen, _ := instanceOpen(bt, op.Direction, datastore.BuildInstanceID(string(bt), src, dst, op.TokenContract, op.DestTokenContract), op.TokenContract, op.DestTokenContract)
+				if class == arrivalMissing {
+					d.Overdue++
+					if isOpen {
+						affecting[op.Direction]++
+					}
+				} else {
+					d.Unverified++
+					if isOpen {
+						affectingUnverified[op.Direction]++
+					}
 				}
 			}
 		}
 		for _, dir := range []types.Direction{types.DirectionDeposit, types.DirectionWithdrawal} {
-			b.Stuck += stuck[dir]
-			b.StuckUnverified += unverified[dir]
+			src, dst := chainsOf(dir)
+			r := b.Directions[dirIndex(dir)].Relay
+			b.Stuck += r.Overdue
+			b.StuckUnverified += r.Unverified
 			if n := affecting[dir]; n > 0 {
 				add(true, types.HealthIssue{Code: "operations_stuck", Severity: "warning", BridgeType: bt, Direction: dir,
-					Message: fmt.Sprintf("%d %s %s operations exceeded the stuck threshold without arriving.", n, bt, dir)})
+					Message: fmt.Sprintf("%d %s %s operations have not arrived on %s past the relay threshold, and %s evidence is complete: the relayer has not delivered them. Investigate the relayer.", n, bt, dir, chainName(dst), chainName(dst))})
 			}
 			if n := affectingUnverified[dir]; n > 0 {
 				add(true, types.HealthIssue{Code: "stuck_unverified", Severity: "unknown", BridgeType: bt, Direction: dir,
-					Message: fmt.Sprintf("%d %s %s operations exceeded the stuck threshold without arrival evidence; destination evidence is not complete, so missing arrival is not established.", n, bt, dir)})
+					Message: fmt.Sprintf("%d %s %s operations from %s have no arrival evidence past the relay threshold, but %s evidence is incomplete, so whether they arrived is unknown. No action unless verification shows them missing.", n, bt, dir, chainName(src), chainName(dst))})
 			}
 		}
 	}
 
 	finish(h, !anyOpen)
 	return h, nil
+}
+
+// OperationPaused reports from the latest snapshot whether op's direction,
+// or its token pair, is confirmed paused: the pause policy health applies
+// to overdue relays (no issue). Unknown pause state counts as open.
+func (m *OperationalHealthMonitor) OperationPaused(op *types.BridgeOperation) bool {
+	s := m.Snapshot()
+	src, dst := chainsOf(op.Direction)
+	id := datastore.BuildInstanceID(string(op.BridgeType), src, dst, op.TokenContract, op.DestTokenContract)
+	for _, b := range s.Bridges {
+		if b.BridgeType != op.BridgeType || len(b.Directions) != 2 {
+			continue
+		}
+		d := b.Directions[dirIndex(op.Direction)]
+		return d.Paused != nil && *d.Paused || slices.Contains(d.PausedInstances, id)
+	}
+	return false
 }
 
 // IndexedToTip reports from the latest snapshot whether chain was indexed
@@ -424,6 +465,10 @@ func (m *OperationalHealthMonitor) IndexedToTip(chain string) (current, known bo
 		return false, false
 	}
 	return c.Indexing == "current", true
+}
+
+func chainName(chain string) string {
+	return map[string]string{"neo_n3": "Neo N3", "neo_x": "Neo X"}[chain]
 }
 
 func dirIndex(dir types.Direction) int {
