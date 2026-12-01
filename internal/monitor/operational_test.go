@@ -439,7 +439,7 @@ func TestHealthRelayWindow(t *testing.T) {
 	expect(t, g.eval(), types.OperationalDegraded, "relay_delayed")
 }
 
-// Arrived operations awaiting a claim are never stuck; without arrival
+// Arrived operations are never relay-stuck, whatever their claim; without arrival
 // evidence, absence counts only with proven destination coverage.
 func TestHealthStuckClassification(t *testing.T) {
 	f := newHealthFixture(t)
@@ -454,7 +454,7 @@ func TestHealthStuckClassification(t *testing.T) {
 	}
 	save(types.BridgeTypeNative, types.DirectionDeposit, 1)
 	arrived := save(types.BridgeTypeNative, types.DirectionDeposit, 2)
-	message := save(types.BridgeTypeMessage, types.DirectionWithdrawal, 3) // arrived on N3, awaiting execution
+	message := save(types.BridgeTypeMessage, types.DirectionWithdrawal, 3) // arrived on N3, not executed
 	ev := datastore.LifecycleEvidence{Kind: "event", Chain: "neo_x", Contract: "bridge", BlockHeight: 50, BlockHash: "b50", TxHash: "relay", ObservedAt: t0, Position: "1",
 		Payload: json.RawMessage(`{"root":"r"}`)}
 	n3ev := ev

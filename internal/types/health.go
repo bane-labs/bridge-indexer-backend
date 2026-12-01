@@ -105,8 +105,8 @@ type BridgeOperationalHealth struct {
 	BridgeType BridgeType        `json:"bridgeType"`
 	Directions []DirectionHealth `json:"directions"`
 	// Deprecated: operations in the legacy pending status. It includes
-	// operations that arrived and await a claim or message execution, so it
-	// is not a relay measure; use directions[].relay.
+	// operations that already arrived, so it is not a relay measure; use
+	// directions[].relay.
 	Pending int `json:"pending"`
 	// Relay overdue in both directions (the sum of directions[].relay.overdue).
 	Stuck int `json:"stuck"`
@@ -117,8 +117,8 @@ type BridgeOperationalHealth struct {
 
 // RelayCounts is what the relayer still owes one direction, from lifecycle
 // evidence (arrival on the destination chain), not the legacy status.
-// Operations that arrived are in none of them, whatever their claim or
-// execution: those are recipient actions, shown in operation history.
+// Arrived operations are excluded from relay counts. Their execution or
+// claim outcome, including expiry, is shown in operation history.
 type RelayCounts struct {
 	// Requested on the source chain, not arrived yet, within the relay
 	// threshold (STUCK_THRESHOLD_*): in flight, no action.
