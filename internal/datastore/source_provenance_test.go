@@ -210,3 +210,20 @@ func TestRecoveredSourceReplacesMirror(t *testing.T) {
 		t.Fatalf("recovered source: %+v", src)
 	}
 }
+
+// The same rule on the destination side: evidence replaces synthetic
+// bookkeeping at the same nonce, never the reverse.
+func TestEqualNonceDestinationReplacement(t *testing.T) {
+	root := "aa"
+	synthetic := &types.ChainState{Synthetic: true, Nonce: 3, Root: &root, BlockNumber: 42, TxHash: "0xsource"}
+	evidence := &types.ChainState{Nonce: 3, BlockNumber: 900, TxHash: "0xarrival"}
+	if !shouldReplaceChainState(synthetic, &types.ChainState{Nonce: 3, Root: &root, BlockNumber: 900, TxHash: "0xarrival"}) {
+		t.Fatal("evidence did not replace synthetic bookkeeping")
+	}
+	if shouldReplaceChainState(evidence, synthetic) {
+		t.Fatal("synthetic bookkeeping replaced evidence")
+	}
+	if shouldReplaceChainState(synthetic, evidence) {
+		t.Fatal("rootless evidence dropped the root")
+	}
+}

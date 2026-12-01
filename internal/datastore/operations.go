@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	badger "github.com/dgraph-io/badger/v4"
+
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
 )
 
@@ -259,20 +261,14 @@ func (os *OperationStore) UpdateMessageDepositMirror(
 	// here, and the N3 MessageSend replaces this state when it is indexed.
 	src := &types.ChainState{Synthetic: true, Nonce: nonce, Root: rootPtr, IndexedAt: time.Now()}
 	dst := BuildDestChainState(nonce, observedBlock, observedTxHash, observedTime, rootPtr)
-	var writes []WriteOp
-	for _, w := range []WriteOp{{Key: bridgeSrcPrefix + instanceID, Value: src}, {Key: bridgeDstPrefix + instanceID, Value: dst}} {
-		var current types.ChainState
-		if err := os.store.Get(w.Key, &current); err == nil && !shouldReplaceChainState(&current, w.Value.(*types.ChainState)) {
-			continue
-		} else if err != nil && err != ErrNotFound {
+	// Read and write in one transaction: a source state the N3 indexer
+	// commits meanwhile conflicts and is re-read, never overwritten.
+	return retryLifecycleWrite(os.store.db, func(txn *badger.Txn) error {
+		if err := raiseChainState(txn, bridgeSrcPrefix+instanceID, src, false); err != nil {
 			return err
 		}
-		writes = append(writes, w)
-	}
-	if len(writes) == 0 {
-		return nil
-	}
-	return os.store.BatchWrite(writes)
+		return raiseChainState(txn, bridgeDstPrefix+instanceID, dst, false)
+	})
 }
 
 func (os *OperationStore) updateTokenDestBridgeStateFallback(
