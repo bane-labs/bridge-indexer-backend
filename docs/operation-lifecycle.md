@@ -525,6 +525,42 @@ To restore the actual provenance of an affected stored state:
 
 No chain RPC, scan or recovery is needed. Skipping the repair is safe: the API already reports the provenance as unavailable, and the next N3 message raises the source state with its own evidence. Rollback: restore the backup.
 
+### Neo X to N3 store-only and result messages (#54)
+
+These messages never execute. They are final once they arrive on N3, but their relay is owed like any other.
+
+**Legacy `status` transition:**
+- Before #54, they were stored `completed` when sent: `completion_timestamp` was the send time, there was no `dest_tx_hash`, and a synthetic `message|neo_x->neo_n3` destination state was raised from the send transaction. So an unrelayed one was in no relay count and raised no alert, and the direction looked synced.
+- They are now `pending` when sent. They become `stuck` when overdue on complete N3 evidence, as with other relays. They become `completed` when their N3 arrival (the `Store` of their nonce) is indexed, with that transaction, block and time as `dest_tx_hash`, `dest_block_height` and `completion_timestamp`.
+- Live indexing and recovery apply the same rule. It also covers the case where N3 is indexed first: a deferred completion, decided by the N3 Store metadata type, completes the record once it is stored.
+- The message type comes from the stored Neo X record when there is one.
+- Executable messages still complete on execution only. Lifecycle fields are unchanged: arrival is `settlementStatus`, `executionStatus` is null and `executionAvailability` is `not_applicable`. A result message's relation to its original (`message.related_message`) is independent of its relay status.
+
+**Directional state:**
+- The `message|neo_x->neo_n3` destination state now rises only from an observed N3 arrival.
+- A verified arrival replaces a synthetic destination state stored by an older version, at any nonce.
+- `GET /sync/instances` never reports a synthetic destination as `synced`. It reports `unknown` (`MISSING_STATE`) with `dst_synthetic`.
+
+**Health:** `directions[].relay` and stuck alerts count these messages from their arrival evidence, exactly as for other operations (awaiting, overdue or unverified). The existing pause policy applies: on a direction confirmed paused, an overdue message raises no health issue and no alert. No query was added: the pending and stuck status indexes bound the candidates.
+
+**Existing records:** records written before #54 stay `completed`, and so uncounted, until they are repaired.
+
+1. Stop the server and back up the database (Badger allows one process).
+2. Run `bridge-indexer repair store-result-arrival`. This is a dry run and read-only. It prints each message to change and the destination state to change:
+   - `arrived`: the record is completed from its stored N3 arrival evidence.
+   - `not_arrived`: the record was completed at send, has no arrival evidence, and returns to `pending`.
+   - Destination state `verified_arrival`: replaced by the highest stored arrival. `marked_synthetic`: no arrival is stored, so it is marked synthetic.
+
+   Eligibility comes from the stored settlement evidence, never from the legacy status alone. The command reads only the message withdrawal records and their lifecycle evidence.
+3. Run `bridge-indexer repair store-result-arrival --apply`. It writes those records, their status indexes and the destination state in one transaction. Lifecycle evidence, roots, identities and the result-message index are not written. A second run reports nothing to repair.
+4. Restart the server.
+
+**After the repair:**
+- A `not_arrived` message is counted from the next health check. It is `unverified` until N3 coverage is proven. On proven, current N3 coverage it is `overdue`, then marked stuck and alerted once, unless messaging is paused.
+- If its arrival is in N3 history that has not been indexed yet, indexing that history completes it.
+
+No chain RPC, scan or replay is needed. To roll back, restore the backup.
+
 ## Contract evidence
 
 The mappings were checked on November 23, 2026 against these pinned official source revisions. Historical event decoding must also match the ABI of the contract implementation at the event's block.
