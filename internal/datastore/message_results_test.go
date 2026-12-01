@@ -130,60 +130,164 @@ func TestResultIndexFollowsMetadataSource(t *testing.T) {
 	}
 }
 
-// Records stored before the index existed are indexed from the stored data
-// alone, in bounded batches that resume from a persisted cursor.
-func TestPopulateResultIndexResumes(t *testing.T) {
-	s := newTestStore(t)
-	os := NewOperationStore(s, nil)
-	// Records written as an older version stored them: no index entries.
-	for nonce, md := range map[uint64]string{4: evmResultMetadata(4), 6: evmResultMetadata(2), 12: evmResultMetadata(2)} {
-		e := lifecycleEvidence("neo_x", fmt.Sprintf("send-%d", nonce), nonce)
-		e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, md))
-		typ := "return"
-		if err := s.Set(fmt.Sprintf("lifecycle:v1:message:withdrawal:%d", nonce), OperationLifecycle{MessageType: &typ, MessageTypeEvidence: &e}); err != nil {
+// reconcileAll runs the reconciliation to completion in batches of limit
+// keys, returning the final state and the number of batches.
+func reconcileAll(t *testing.T, os *OperationStore, limit int, now time.Time) (ResultIndexState, int) {
+	t.Helper()
+	for i := 1; i <= 100; i++ {
+		st, err := os.ReconcileResultIndex(limit, now)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if st.Complete {
+			return st, i
+		}
+	}
+	t.Fatal("reconciliation did not complete")
+	return ResultIndexState{}, 0
+}
+
+// oldBuildRecord writes a result message record as a build without the
+// index does: the record only, no index entry, no state update.
+func oldBuildRecord(t *testing.T, s *Store, id OperationIdentity, metadata string) {
+	t.Helper()
+	chain := "neo_n3"
+	if id.Direction == types.DirectionWithdrawal {
+		chain = "neo_x"
+	}
+	e := lifecycleEvidence(chain, fmt.Sprintf("send-%d", id.Nonce), id.Nonce)
+	e.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, metadata))
+	typ := "return"
+	key, _ := id.key()
+	if err := s.Set(key, OperationLifecycle{MessageType: &typ, MessageTypeEvidence: &e}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Records stored before the index existed are indexed from the stored data
+// alone, in bounded batches that resume from a persisted cursor.
+func TestReconcileResultIndexResumes(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	for nonce, related := range map[uint64]uint64{4: 4, 6: 2, 12: 2} {
+		oldBuildRecord(t, s, msgID(types.DirectionWithdrawal, nonce), evmResultMetadata(related))
 	}
 	if err := s.Set("lifecycle:v1:native:deposit:4", OperationLifecycle{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); len(got) != 0 {
-		t.Fatalf("indexed before population: %v", got)
+		t.Fatalf("indexed before reconciliation: %v", got)
 	}
 	if st, _ := os.GetResultIndexState(); st.Complete {
-		t.Fatal("complete before population")
+		t.Fatal("complete before reconciliation")
 	}
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	st, err := os.PopulateResultIndex(2, now)
-	if err != nil || st.Complete || st.Records != 2 || st.Next != "lifecycle:v1:message:withdrawal:4" { // key order: 12, 4, 6
+	st, err := os.ReconcileResultIndex(2, now)
+	if err != nil || st.Complete || st.Phase != "records" || st.Records != 2 || st.Next != "lifecycle:v1:message:withdrawal:4" { // key order: 12, 4, 6
 		t.Fatalf("first batch: %+v %v", st, err)
 	}
 	// A restart resumes from the stored cursor.
 	os = NewOperationStore(s, nil)
-	if st, err = os.PopulateResultIndex(2, now); err != nil || !st.Complete || st.Records != 3 || !st.CompletedAt.Equal(now) {
-		t.Fatalf("second batch: %+v %v", st, err)
+	st, batches := reconcileAll(t, os, 2, now)
+	if st.Records != 3 || st.Entries != 3 || st.Removed != 0 || !st.CompletedAt.Equal(now) || batches != 3 {
+		t.Fatalf("resumed: %+v in %d batches", st, batches)
 	}
 	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); !slices.Equal(got, []string{"withdrawal:6:source", "withdrawal:12:source"}) {
-		t.Fatalf("populated: %v", got)
+		t.Fatalf("reconciled: %v", got)
 	}
 	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 4)); !slices.Equal(got, []string{"withdrawal:4:source"}) {
-		t.Fatalf("populated: %v", got)
+		t.Fatalf("reconciled: %v", got)
 	}
-	if again, err := os.PopulateResultIndex(2, now.Add(time.Hour)); err != nil || again.Records != 3 || !again.CompletedAt.Equal(now) {
-		t.Fatalf("complete population changed: %+v %v", again, err)
+	if again, err := os.ReconcileResultIndex(2, now.Add(time.Hour)); err != nil || again.Records != 3 || !again.CompletedAt.Equal(now) {
+		t.Fatalf("complete reconciliation changed: %+v %v", again, err)
 	}
 	// Live writes keep maintaining it afterwards.
 	sentResult(t, os, msgID(types.DirectionWithdrawal, 13), evmResultMetadata(2))
 	if got := resultNonces(t, os, msgID(types.DirectionDeposit, 2)); len(got) != 3 {
-		t.Fatalf("live after population: %v", got)
+		t.Fatalf("live after reconciliation: %v", got)
 	}
 }
 
 // An empty store completes at once.
-func TestPopulateResultIndexEmpty(t *testing.T) {
+func TestReconcileResultIndexEmpty(t *testing.T) {
 	os := NewOperationStore(newTestStore(t), nil)
-	if st, err := os.PopulateResultIndex(10, time.Now()); err != nil || !st.Complete || st.Records != 0 {
-		t.Fatalf("%+v %v", st, err)
+	if st, _ := reconcileAll(t, os, 10, time.Now()); st.Records != 0 || st.Entries != 0 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Running an older build after the index was complete: it adds and changes
+// lifecycle records without maintaining the index or touching its state.
+// Starting this build again resets the state before serving (lookups are
+// incomplete), and the reconciliation restores every relation and removes
+// stale entries, alongside live writes including one behind its cursor.
+func TestResultIndexRecoversAfterOlderBuild(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	w, d := types.DirectionWithdrawal, types.DirectionDeposit
+	// This build: result 9 answers deposit 5 through the Store metadata.
+	store := lifecycleEvidence("neo_x", "store-9", 90) // Neo X Store metadata is ABI
+	store.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, evmResultMetadata(5)))
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{{msgID(d, 9), FactSettlement, store, ""}}); err != nil {
+		t.Fatal(err)
+	}
+	sentResult(t, os, msgID(w, 10), evmResultMetadata(5))
+	if err := os.ResetResultIndex(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reconcileAll(t, os, 10, time.Now())
+	if got := resultNonces(t, os, msgID(w, 5)); !slices.Equal(got, []string{"deposit:9:destination_store"}) {
+		t.Fatalf("before downgrade: %v", got)
+	}
+
+	// The older build: a new result message 20 for deposit 2, and result 9's
+	// source MessageSend naming withdrawal 6 instead of 5 (the relayer's
+	// Store metadata disagreed). It also leaves a stray entry.
+	oldBuildRecord(t, s, msgID(w, 20), evmResultMetadata(2))
+	l, _ := os.GetLifecycle(msgID(d, 9))
+	src := lifecycleEvidence("neo_n3", "send-9", 9)
+	src.Payload = json.RawMessage(fmt.Sprintf(`{"metadata":%q}`, n3ResultMetadata(t, 6)))
+	typ := "return"
+	l.MessageType, l.MessageTypeEvidence = &typ, &src
+	if err := s.Set("lifecycle:v1:message:deposit:9", l); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set(resultIndexKey(msgID(d, 3), 77), resultIndexValue{MetadataSource: "source"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.GetResultIndexState(); !st.Complete {
+		t.Fatal("the older build does not touch the state")
+	}
+
+	// This build starts again.
+	os = NewOperationStore(s, nil)
+	if err := os.ResetResultIndex(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.GetResultIndexState(); st.Complete || st.Phase != "records" || st.StartedAt == nil {
+		t.Fatalf("not reset: %+v", st)
+	}
+	if _, err := os.ReconcileResultIndex(1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A live write lands behind the records cursor (key order puts deposit
+	// before withdrawal) and maintains the index itself.
+	sentResult(t, os, msgID(d, 1), n3ResultMetadata(t, 8))
+	st, _ := reconcileAll(t, os, 1, time.Now())
+	if st.Removed != 2 {
+		t.Fatalf("stale entries removed: %+v", st)
+	}
+	for original, want := range map[OperationIdentity][]string{
+		msgID(w, 5): {}, // stale relation of result 9 removed
+		msgID(w, 6): {"deposit:9:source"},
+		msgID(d, 2): {"withdrawal:20:source"},
+		msgID(d, 5): {"withdrawal:10:source"},
+		msgID(d, 3): {},
+		msgID(w, 8): {"deposit:1:source"},
+	} {
+		if got := resultNonces(t, os, original); !slices.Equal(got, want) {
+			t.Fatalf("%+v: %v, want %v", original, got, want)
+		}
 	}
 }
 
@@ -215,9 +319,7 @@ func TestResultIndexLiveChangeBeforePopulation(t *testing.T) {
 		t.Fatal(err)
 	}
 	sentResult(t, os, msgID(types.DirectionDeposit, 3), n3ResultMetadata(t, 9))
-	if _, err := os.PopulateResultIndex(10, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	reconcileAll(t, os, 10, time.Now())
 	if got := resultNonces(t, os, msgID(types.DirectionWithdrawal, 8)); len(got) != 0 {
 		t.Fatalf("stale relation indexed: %v", got)
 	}

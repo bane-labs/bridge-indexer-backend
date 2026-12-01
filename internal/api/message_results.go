@@ -139,7 +139,7 @@ func (p *projector) messageRelations(out *Operation, op types.BridgeOperation, l
 		rm := &ResultMessages{Lookup: "complete", SearchedChain: cov.Chain, Items: []ResultMessage{}}
 		switch {
 		case !st.Complete:
-			rm.Lookup, rm.LookupReason = "incomplete", "result message index population for existing records is not finished"
+			rm.Lookup, rm.LookupReason = "incomplete", "result message index is being reconciled with the stored records"
 		case !cov.Proven:
 			rm.Lookup, rm.LookupReason = "incomplete", cov.Chain+" coverage not proven: "+cov.Reason
 		default:

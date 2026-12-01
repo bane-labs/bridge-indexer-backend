@@ -72,6 +72,21 @@ func (f *fixture) messageOf(nonce uint64, dir types.Direction) map[string]any {
 	return ops[0]["message"].(map[string]any)
 }
 
+// reconciled runs the result index reconciliation to completion.
+func (f *fixture) reconciled() {
+	f.t.Helper()
+	for i := 0; i < 10; i++ {
+		st, err := f.opStore.ReconcileResultIndex(100, time.Now())
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if st.Complete {
+			return
+		}
+	}
+	f.t.Fatal("reconciliation did not complete")
+}
+
 func (f *fixture) getQuery(path string, code int) []map[string]any {
 	f.t.Helper()
 	rec := httptest.NewRecorder()
@@ -130,7 +145,7 @@ func TestResultMessageRelations(t *testing.T) {
 		t.Fatalf("metadata: %v", md)
 	}
 	rm := m["result_messages"].(map[string]any)
-	if rm["lookup"] != "incomplete" || rm["lookup_reason"] != "result message index population for existing records is not finished" || rm["searched_chain"] != "neo_x" || rm["searched_through"] != nil {
+	if rm["lookup"] != "incomplete" || rm["lookup_reason"] != "result message index is being reconciled with the stored records" || rm["searched_chain"] != "neo_x" || rm["searched_through"] != nil {
 		t.Fatalf("before population: %v", rm)
 	}
 	// Live writes are indexed already; the lookup is only marked incomplete.
@@ -139,9 +154,7 @@ func TestResultMessageRelations(t *testing.T) {
 	if got := items(t, m); !slices.Equal(got, []string{"withdrawal:9:true:settled", "withdrawal:10:true:<nil>"}) {
 		t.Fatalf("items: %v", got)
 	}
-	if _, err := f.opStore.PopulateResultIndex(100, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	f.reconciled()
 	if rm := f.messageOf(5, d)["result_messages"].(map[string]any); rm["lookup"] != "incomplete" || rm["lookup_reason"] != "neo_x coverage not proven: no historical recovery recorded" {
 		t.Fatalf("unproven coverage: %v", rm)
 	}
@@ -157,6 +170,19 @@ func TestResultMessageRelations(t *testing.T) {
 	}
 	if it := rm["items"].([]any)[0].(map[string]any); it["settlement_tx_hash"] != "store-withdrawal-9" || it["settledAt"] == nil || it["metadata_source"] != "source" {
 		t.Fatalf("settled item: %v", it)
+	}
+	// A restart resets the index state before serving: until it is
+	// reconciled again (an older build may have run), the lookup is not
+	// claimed complete.
+	if err := f.opStore.ResetResultIndex(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rm := f.messageOf(5, d)["result_messages"].(map[string]any); rm["lookup"] != "incomplete" || rm["searched_through"] != nil {
+		t.Fatalf("after reset: %v", rm)
+	}
+	f.reconciled()
+	if rm := f.messageOf(5, d)["result_messages"].(map[string]any); rm["lookup"] != "complete" {
+		t.Fatalf("reconciled again: %v", rm)
 	}
 
 	m = f.messageOf(5, w)
@@ -201,9 +227,7 @@ func TestExecutionResultWithoutStoredResult(t *testing.T) {
 	n3 := f.sent(types.DirectionWithdrawal, 6, "execute", 0)
 	f.arrived(n3, 20)
 	f.executed(n3, `{"result":{"type":"Any"},"chunks":null}`)
-	if _, err := f.opStore.PopulateResultIndex(100, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	f.reconciled()
 	f.handOff("neo_x", 100)
 	f.handOff("neo_n3", 100)
 	m := f.messageOf(6, types.DirectionDeposit)

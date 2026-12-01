@@ -23,8 +23,9 @@ import (
 //	msg_result:v1:{original direction}:{original nonce}:{result nonce}
 //
 // It is maintained in the same transaction as every lifecycle write (live
-// indexing and recovery alike), and PopulateResultIndex adds it for records
-// written before it existed.
+// indexing and recovery alike). ReconcileResultIndex rebuilds it from the
+// stored records at every start, which covers records written before it
+// existed and by builds that do not maintain it.
 const messageResultPrefix = "msg_result:v1:"
 
 // ResultRelation is the original message a result message names.
@@ -121,18 +122,28 @@ func (os *OperationStore) ListResultMessages(original OperationIdentity) ([]Resu
 	return out, err
 }
 
-// ResultIndexState is the progress of PopulateResultIndex over the message
-// lifecycle records stored before the index existed.
+// ResultIndexState is the progress of a reconciliation of the index with
+// the stored records. A build without the index (an older one) writes
+// lifecycle records without maintaining it and without touching this state,
+// so every start of this build begins a new reconciliation (ResetResultIndex)
+// before serving, and lookups are reported incomplete until it completes.
 type ResultIndexState struct {
-	Next        string     `json:"next"` // last lifecycle key processed
+	// "records": index every stored message record; then "entries": remove
+	// entries their result record no longer supports.
+	Phase       string     `json:"phase,omitempty"`
+	Next        string     `json:"next"` // last key processed in the phase
 	Records     int        `json:"records"`
+	Entries     int        `json:"entries"`
+	Removed     int        `json:"removed"`
 	Complete    bool       `json:"complete"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 const resultIndexStateKey = "msg_result_index:v1"
 
-// GetResultIndexState returns the population progress (zero before it starts).
+// GetResultIndexState returns the reconciliation progress (zero before the
+// first one starts).
 func (os *OperationStore) GetResultIndexState() (ResultIndexState, error) {
 	var st ResultIndexState
 	err := os.store.Get(resultIndexStateKey, &st)
@@ -142,14 +153,24 @@ func (os *OperationStore) GetResultIndexState() (ResultIndexState, error) {
 	return st, err
 }
 
-// PopulateResultIndex indexes up to limit stored message lifecycle records
-// after the persisted cursor, in key order, and records progress in the same
-// transaction. It only reads stored records (no chain access), is idempotent
-// and resumes after a restart. A concurrent lifecycle write to a record it
-// read aborts the batch with a conflict, and it is retried; the live write
-// maintains the index itself.
-func (os *OperationStore) PopulateResultIndex(limit int, now time.Time) (ResultIndexState, error) {
-	const prefix = "lifecycle:v1:message:"
+// ResetResultIndex starts a new reconciliation: the index is not trusted as
+// complete until ReconcileResultIndex has checked every stored record and
+// entry again. Call it at startup, before serving.
+func (os *OperationStore) ResetResultIndex(now time.Time) error {
+	at := now.UTC()
+	return os.store.Set(resultIndexStateKey, ResultIndexState{Phase: "records", StartedAt: &at})
+}
+
+// ReconcileResultIndex advances the reconciliation by up to limit keys and
+// records progress in the same transaction. It reads stored data only (no
+// chain access), is idempotent and resumes from its cursor. The "records"
+// phase sets the entry of every stored result message; the "entries" phase
+// deletes entries whose result record does not name that original (left by
+// writes that did not maintain the index). Live writes of this build
+// maintain the index themselves, so keys inserted behind a cursor are
+// already correct; a live write to a key a batch read aborts the batch with
+// a conflict, and it is retried.
+func (os *OperationStore) ReconcileResultIndex(limit int, now time.Time) (ResultIndexState, error) {
 	var st ResultIndexState
 	err := retryLifecycleWrite(os.store.db, func(txn *badger.Txn) error {
 		st = ResultIndexState{}
@@ -159,38 +180,115 @@ func (os *OperationStore) PopulateResultIndex(limit int, now time.Time) (ResultI
 		if st.Complete {
 			return nil
 		}
-		it := txn.NewIterator(badger.IteratorOptions{Prefix: []byte(prefix)})
-		defer it.Close()
-		seek := []byte(prefix)
-		if st.Next != "" {
-			seek = []byte(st.Next + "\x00")
+		var done bool
+		var err error
+		if st.Phase == "entries" {
+			done, err = reconcileEntries(txn, &st, limit)
+		} else {
+			st.Phase = "records"
+			done, err = reconcileRecords(txn, &st, limit)
 		}
-		n := 0
-		for it.Seek(seek); it.ValidForPrefix([]byte(prefix)); it.Next() {
-			if n == limit {
-				return n3Set(txn, resultIndexStateKey, st)
-			}
-			key := string(it.Item().KeyCopy(nil))
-			id, err := messageIdentityFromKey(key)
-			if err != nil {
-				return err
-			}
-			var l OperationLifecycle
-			if err := it.Item().Value(func(v []byte) error { return json.Unmarshal(v, &l) }); err != nil {
-				return err
-			}
-			if rel := ResultRelationOf(id, &l); rel != nil {
-				if err := n3Set(txn, resultIndexKey(rel.Original, id.Nonce), resultIndexValue{MetadataSource: rel.MetadataSource}); err != nil {
-					return err
-				}
-			}
-			st.Next, st.Records, n = key, st.Records+1, n+1
+		if err != nil {
+			return err
 		}
-		at := now.UTC()
-		st.Complete, st.CompletedAt = true, &at
+		switch {
+		case done && st.Phase == "records":
+			st.Phase, st.Next = "entries", ""
+		case done:
+			at := now.UTC()
+			st.Complete, st.CompletedAt = true, &at
+		}
 		return n3Set(txn, resultIndexStateKey, st)
 	})
 	return st, err
+}
+
+func seekAfter(prefix, next string) []byte {
+	if next == "" {
+		return []byte(prefix)
+	}
+	return []byte(next + "\x00")
+}
+
+// reconcileRecords sets the entry of each stored result message record
+// after the cursor; done when no record is left.
+func reconcileRecords(txn *badger.Txn, st *ResultIndexState, limit int) (bool, error) {
+	const prefix = "lifecycle:v1:message:"
+	it := txn.NewIterator(badger.IteratorOptions{Prefix: []byte(prefix)})
+	defer it.Close()
+	n := 0
+	for it.Seek(seekAfter(prefix, st.Next)); it.ValidForPrefix([]byte(prefix)); it.Next() {
+		if n == limit {
+			return false, nil
+		}
+		key := string(it.Item().KeyCopy(nil))
+		id, err := messageIdentityFromKey(key)
+		if err != nil {
+			return false, err
+		}
+		var l OperationLifecycle
+		if err := it.Item().Value(func(v []byte) error { return json.Unmarshal(v, &l) }); err != nil {
+			return false, err
+		}
+		if rel := ResultRelationOf(id, &l); rel != nil {
+			if err := n3Set(txn, resultIndexKey(rel.Original, id.Nonce), resultIndexValue{MetadataSource: rel.MetadataSource}); err != nil {
+				return false, err
+			}
+		}
+		st.Next, st.Records, n = key, st.Records+1, n+1
+	}
+	return true, nil
+}
+
+// reconcileEntries deletes each entry after the cursor whose result record
+// does not name its original; done when no entry is left.
+func reconcileEntries(txn *badger.Txn, st *ResultIndexState, limit int) (bool, error) {
+	it := txn.NewIterator(badger.IteratorOptions{Prefix: []byte(messageResultPrefix)})
+	defer it.Close()
+	n := 0
+	for it.Seek(seekAfter(messageResultPrefix, st.Next)); it.ValidForPrefix([]byte(messageResultPrefix)); it.Next() {
+		if n == limit {
+			return false, nil
+		}
+		key := string(it.Item().KeyCopy(nil))
+		original, resultNonce, err := parseResultIndexKey(key)
+		if err != nil {
+			return false, err
+		}
+		result := OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: oppositeDirection(original.Direction), Nonce: resultNonce}
+		var l *OperationLifecycle
+		recordKey, _ := result.key()
+		switch item, err := txn.Get([]byte(recordKey)); {
+		case err == nil:
+			l = &OperationLifecycle{}
+			if err := item.Value(func(v []byte) error { return json.Unmarshal(v, l) }); err != nil {
+				return false, err
+			}
+		case !errors.Is(err, badger.ErrKeyNotFound):
+			return false, err
+		}
+		if rel := ResultRelationOf(result, l); rel == nil || rel.Original != original {
+			if err := txn.Delete([]byte(key)); err != nil {
+				return false, err
+			}
+			st.Removed++
+		}
+		st.Next, st.Entries, n = key, st.Entries+1, n+1
+	}
+	return true, nil
+}
+
+func parseResultIndexKey(key string) (OperationIdentity, uint64, error) {
+	parts := strings.Split(strings.TrimPrefix(key, messageResultPrefix), ":")
+	if len(parts) != 3 || (parts[0] != string(types.DirectionDeposit) && parts[0] != string(types.DirectionWithdrawal)) {
+		return OperationIdentity{}, 0, fmt.Errorf("invalid result index key %q", key)
+	}
+	nonce, err1 := strconv.ParseUint(parts[1], 10, 64)
+	result, err2 := strconv.ParseUint(parts[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return OperationIdentity{}, 0, fmt.Errorf("invalid result index key %q", key)
+	}
+	return OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.Direction(parts[0]), Nonce: nonce}, result, nil
 }
 
 func messageIdentityFromKey(key string) (OperationIdentity, error) {

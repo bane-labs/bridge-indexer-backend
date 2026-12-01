@@ -276,22 +276,25 @@ The recorded mainnet flow is in [docs/fixtures/message-results.json](fixtures/me
 - **`message.result_messages`:** for executable messages. It is also given when the type is not indexed but execution evidence exists, or a result message names the message.
   - `items`: every indexed result message whose metadata names this message, ordered by nonce. Each gives `direction` (the opposite one) and `nonce`, which together identify the result message; `found`, whether its operation record is stored; `metadata_source`; and its own relay status (`settlementStatus`, `settledAt`, `settlement_tx_hash`), with the same rules as an operation's `settlementStatus`.
   - `lookup: "complete"`: every result message sent from `searched_chain` (the chain that executed the message) up to block `searched_through` is listed, so an empty list means none was sent.
-  - `lookup: "incomplete"`: `lookup_reason` explains why. Either the index population for existing records has not finished, or the coverage of `searched_chain` is not proven. The items found so far are still listed.
+  - `lookup: "incomplete"`: `lookup_reason` explains why. Either the index is still being reconciled with the stored records (this happens after every server start), or the coverage of `searched_chain` is not proven. The items found so far are still listed.
 - **`message.related_message`:** for result messages. `{direction, nonce, found}` identifies the executable message it answers: the opposite direction and the nonce from its own metadata. `message.metadata_source` says whether that metadata came from the source MessageSend or the destination Store. `found: false` means the original's operation record is not stored.
 - **Exact lookup:** `GET /operations/{nonce}?bridge_type=message&direction=…` reads one identity by key. Without these parameters, the nonce matches every bridge type and direction, and every operation is scanned.
 
 Store-only and result messages keep their lifecycle (final once relayed, `executionStatus` null), and executable messages keep `executionAvailability`.
 
-#### Index and population
+#### Index and reconciliation
 
 - **What is indexed:** the relation from a result message to its original needs no index, because it is read from the result message's own metadata. The other direction uses `msg_result:v1:{direction}:{nonce}:{resultNonce}`.
 - **Maintenance:** the index is updated in the same transaction as every lifecycle write, so live indexing and recovery maintain it alike. A changed relation (for example, Store metadata replaced by source metadata) moves its entry.
-- **Existing records:** records stored before the index existed are indexed by a population pass in the server.
-  - The pass reads the stored message lifecycle records once, in key order and batches of 500. It records a cursor in `msg_result_index:v1` and resumes from it after a restart.
-  - It reads no chain and replays nothing.
-  - A batch that races a live write to a record it read fails with a conflict and is retried, while the live write maintains the index itself.
-- **Requests:** a request reads only its own records, the index entries and records of its result messages, and the coverage. It never reads the chain.
-- **Downgrades:** the completion state cannot detect lifecycle records written by an older build, which does not maintain the index. After running an older build against the database, delete the `msg_result:v1:` entries and `msg_result_index:v1`, so the population rebuilds the index from the stored records. Deleting only the state would keep any entry that has become stale.
+- **Reconciliation at every start:** a build without the index (any build before it, or a downgrade) writes lifecycle records without maintaining it, and without touching its state. So every server start reconciles the index with the stored records.
+  1. Before serving, it resets the state in `msg_result_index:v1`. Until the reconciliation completes, lookups are `incomplete`, never `complete` from an index that is possibly stale.
+  2. The `records` phase sets the entry of every stored result message record.
+  3. The `entries` phase deletes every entry whose result record does not name that original. Such entries are left behind by writes that did not maintain the index.
+  4. Both phases run in key order, in batches of 500 keys, with a cursor saved in the state, so the work resumes after a crash. A restart begins a new reconciliation.
+  5. It reads no chain and replays nothing. The cost is one read of every stored message record and every index entry. In production that is a few dozen of each, done within milliseconds of startup.
+- **Running alongside live indexing:** live writes of this build maintain the index themselves, so a record or entry inserted behind a cursor is already correct. A batch that read a key a live write then changes fails with a conflict and is retried. Badger lets only one process open the database, so an older build never runs at the same time as this one.
+- **Supported upgrades and downgrades:** upgrading from a build without the index, downgrading to one, and returning all need no manual step. The first start of this build repairs the index, and lookups report `incomplete` until then. No key has to be deleted.
+- **Requests:** a request reads only its own records, the index entries and records of its result messages, the coverage and the reconciliation state. It never reads the chain.
 
 Not yet provided:
 
