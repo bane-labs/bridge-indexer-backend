@@ -335,6 +335,18 @@ Native claims and message executions emit logs, so event-only ranges cover them.
 4. Rollback: stop the server and restore the backup. Recovery writes are additive and keyed, so a partial recovery can also be resumed instead.
 
 
+### Repairing mirrored message source provenance
+
+Before this fix, a Neo X `NeoToEvmRootUpdate` processed before the N3 `MessageSend` it relays wrote the `message|neo_n3->neo_x` **source** state from the Neo X observation: the right nonce and root, but block `0`, no transaction, and the Neo X block time. Because a same-nonce state with a root was never replaced, the real N3 request (live, recovered or rebuilt at startup) never superseded it, and `GET /sync/instances` reported source block `0` at an old time. The mirror now writes synthetic source bookkeeping (no block, transaction or time), verified source evidence replaces bookkeeping at the same nonce, and the API reports such a source as `src_synthetic` with `src_block_number` and `src_observed_at` absent. A stored state written before the fix is detected by its signature (message deposit source, block `0`, no transaction) and reported the same way without any write; block `0` with a transaction remains a valid observation.
+
+To restore the actual provenance of an affected stored state:
+
+1. Stop the server and back up the database (Badger allows one process).
+2. `bridge-indexer repair message-source-provenance` (dry run, read-only) prints the stored state and the planned one: `restored` from the stored N3 source operation at the same nonce (its N3 block, transaction and block time), or `marked_unavailable` (synthetic, root kept) when no such operation is stored, or when it has no root (as in live indexing, a rootless request does not replace a rooted state); `reason` says which. Nothing to repair is reported as such. The command refuses a `DB_PATH` that does not exist.
+3. `bridge-indexer repair message-source-provenance --apply` writes only that one source state. The destination state, operations and lifecycle evidence are untouched. Restart the server.
+
+No chain RPC, scan or recovery is needed. Skipping the repair is safe: the API already reports the provenance as unavailable, and the next N3 message raises the source state with its own evidence. Rollback: restore the backup.
+
 ## Contract evidence
 
 The mappings were checked on November 23, 2026 against these pinned official source revisions. Historical event decoding must also match the ABI of the contract implementation at the event's block.

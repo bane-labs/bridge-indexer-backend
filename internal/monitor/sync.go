@@ -54,9 +54,15 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 	if src := state.SourceState; src != nil {
 		out.SrcNonce = &src.Nonce
 		out.SrcRoot = src.Root
-		out.SrcBlockNumber = &src.BlockNumber
-		if !src.ObservedAt.IsZero() {
-			out.SrcObservedAt = &src.ObservedAt
+		// Older message deposit source states mirrored from Neo X predate the
+		// persisted synthetic marker: block 0, no transaction, Neo X time.
+		mirrored := state.InstanceID == "message|neo_n3->neo_x" || state.BridgeType == types.BridgeTypeMessage && state.SrcChain == "neo_n3"
+		out.SrcSynthetic = src.Synthetic || mirrored && src.TxHash == "" && src.BlockNumber == 0
+		if !out.SrcSynthetic {
+			out.SrcBlockNumber = &src.BlockNumber
+			if !src.ObservedAt.IsZero() {
+				out.SrcObservedAt = &src.ObservedAt
+			}
 		}
 	}
 	if dst := state.DestState; dst != nil {
@@ -93,6 +99,9 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 	case srcNonce > dstNonce:
 		out.Status = types.DirectionalSyncStatusSourceAhead
 		out.Reason = types.DirectionalSyncReasonSourceNonceGreater
+	case srcNonce == dstNonce && (state.SourceState.Root == nil) != (state.DestState.Root == nil):
+		out.Status = types.DirectionalSyncStatusUnknown
+		out.Reason = types.DirectionalSyncReasonMissingRootAtEqualNonce
 	case srcNonce == dstNonce:
 		out.Status = types.DirectionalSyncStatusRootMismatch
 		out.Reason = types.DirectionalSyncReasonRootMismatchAtEqualNonce

@@ -298,6 +298,7 @@ Evidence on a chain is *complete* after a block when the chain is indexed to its
 | History coverage could not be read | `coverage_unavailable` | unknown |
 | No indexed height yet | `indexer_unobserved` | unknown |
 | Instance state not observed | `sync_state_missing` | unknown |
+| Equal nonces, but one side has no root to compare | `sync_root_unavailable` | unknown |
 | Destination ahead, but the source observation may be stale or its history incomplete, or first seen | `destination_ahead_unverified` | unknown |
 | No destination progress past the relay window, but destination evidence is not complete | `relay_assessment_unavailable` | unknown |
 | Operations in the stuck state without arrival evidence, destination not complete | `stuck_unverified` | unknown |

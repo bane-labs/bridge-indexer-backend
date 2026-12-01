@@ -43,6 +43,7 @@ func main() {
 	cacheValidateCmd := newCacheValidateCommand()
 	cacheFillN3Cmd := newCacheFillN3Command()
 	rootCmd.AddCommand(newRecoverCommand())
+	rootCmd.AddCommand(newRepairCommand())
 	rootCmd.AddCommand(backfillCmd)
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(cacheValidateCmd)

@@ -372,6 +372,18 @@ func TestHealthDestinationAhead(t *testing.T) {
 	expect(t, k.eval(), types.OperationalUnknown, "destination_ahead_unverified")
 }
 
+// Equal nonces with one root missing: unknown, not a critical mismatch.
+func TestHealthMissingRoot(t *testing.T) {
+	f := newHealthFixture(t)
+	root := "0x05"
+	id := datastore.BuildInstanceID("native", "neo_n3", "neo_x", nil, nil)
+	if err := f.states.SaveBridgeState(&types.DirectionalBridgeState{InstanceID: id, BridgeType: types.BridgeTypeNative, SrcChain: "neo_n3", DstChain: "neo_x",
+		SourceState: &types.ChainState{Nonce: 5}, DestState: &types.ChainState{Nonce: 5, Root: &root}}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, f.eval(), types.OperationalUnknown, "sync_root_unavailable")
+}
+
 func TestHealthMissingOperatedState(t *testing.T) {
 	// Operated native/message directions without any stored state count as unknown.
 	g := newHealthFixture(t)

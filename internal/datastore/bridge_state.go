@@ -399,10 +399,27 @@ func shouldReplaceChainState(current, next *types.ChainState) bool {
 	if next.Nonce < current.Nonce {
 		return false
 	}
-	// Same nonce: only replace when upgrading root from missing -> present.
+	// Same nonce. Verified evidence replaces bookkeeping without provenance
+	// on this side's chain, unless that would lose the root; bookkeeping
+	// never replaces evidence.
 	currentRoot := current.Root != nil && *current.Root != ""
 	nextRoot := next.Root != nil && *next.Root != ""
+	switch {
+	case !hasProvenance(next) && hasProvenance(current):
+		return false
+	case hasProvenance(next) && !hasProvenance(current):
+		return nextRoot || !currentRoot
+	}
+	// Otherwise only replace when upgrading root from missing -> present.
 	return !currentRoot && nextRoot
+}
+
+// hasProvenance reports whether a chain state was observed in a transaction
+// on its side's chain. Synthetic bookkeeping has none, nor do message deposit
+// source states mirrored from Neo X before they were marked synthetic (no
+// transaction). Block 0 alone is not a marker: it is a valid height.
+func hasProvenance(cs *types.ChainState) bool {
+	return !cs.Synthetic && cs.TxHash != ""
 }
 
 // InstanceIDFromOperation derives the instance ID from a bridge operation.
@@ -495,7 +512,7 @@ func (bs *BridgeStateStore) RebuildFromOperations(logger *slog.Logger) error {
 		}
 
 		if agg.maxDstOp != nil && (state.DestState == nil || agg.maxDstOp.Nonce > state.DestState.Nonce) {
-			ct := time.Now()
+			var ct time.Time // unknown completion time stays unavailable, not the restart time
 			if agg.maxDstOp.CompletionTimestamp != nil {
 				ct = *agg.maxDstOp.CompletionTimestamp
 			}
