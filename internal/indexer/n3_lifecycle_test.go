@@ -85,7 +85,10 @@ func TestN3DistributionClaimAndMessageChunks(t *testing.T) {
 	if l.Settlement == nil || l.Claimable == nil || l.Claim == nil || l.Settlement.TxHash != "tx-n3" {
 		t.Fatalf("claim lost relay: %+v", l)
 	}
-	result := stackitem.NewArray([]stackitem.Item{stackitem.NewBool(false), stackitem.NewByteArray([]byte("target failed"))})
+	// A value the target returned, which its application may read as a
+	// failure report: on N3 it is just the returned value of a committed
+	// execution (a faulting target commits nothing).
+	result := stackitem.NewArray([]stackitem.Item{stackitem.NewBool(false), stackitem.NewByteArray([]byte("application error"))})
 	serialized, err := stackitem.Serialize(result)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +109,7 @@ func TestN3DistributionClaimAndMessageChunks(t *testing.T) {
 	}
 	decoded, err := stackitem.FromJSONWithTypes(payload.Result)
 	if err != nil || decoded.(*stackitem.Array).Value().([]stackitem.Item)[0].Value() != false {
-		t.Fatalf("target failure must still be committed execution: %v", err)
+		t.Fatalf("a returned value must be a committed execution, kept typed: %v", err)
 	}
 	typed := n3Fixture(t, n3Event(message, "Execution", n3Int(5), n3Int(1), n3Int(0), result))
 	if len(typed) != 1 {

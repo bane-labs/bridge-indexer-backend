@@ -270,8 +270,9 @@ func TestProjectionAwaitingClaimNeedsClaimCoverage(t *testing.T) {
 }
 
 // Executable messages execute; store and result messages have no execution
-// (null), which differs from unknown (absent). A failed target result is
-// still a committed execution.
+// (null), which differs from unknown (absent). A Neo X result with
+// success = false (a target call that was allowed to fail) is still a
+// committed execution.
 func TestProjectionMessageTypesAndExecution(t *testing.T) {
 	f := newFixture(t)
 	for nonce, typ := range map[uint64]string{1: "execute", 2: "execute", 3: "store", 4: "return"} {
@@ -293,7 +294,7 @@ func TestProjectionMessageTypesAndExecution(t *testing.T) {
 	absent(t, awaiting, "executionStatus")
 	failed := f.get(2)[0]
 	if failed["executionStatus"] != "executed" || failed["execution_tx_hash"] != "exec-2" {
-		t.Fatalf("failed target result: %v", failed)
+		t.Fatalf("Neo X allowed failure: %v", failed)
 	}
 	if res := failed["lifecycle"].(map[string]any)["execution"].(map[string]any)["payload"].(map[string]any); res["success"] != false {
 		t.Fatalf("result payload: %v", res)

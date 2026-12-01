@@ -26,9 +26,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/nspcc-dev/neo-go/pkg/core/state"
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
+	"github.com/nspcc-dev/neo-go/pkg/smartcontract/trigger"
 	"github.com/nspcc-dev/neo-go/pkg/util"
 	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
+	"github.com/nspcc-dev/neo-go/pkg/vm/vmstate"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
@@ -235,8 +238,15 @@ func TestRecordedResultMessagesBothDirections(t *testing.T) {
 		t.Fatalf("original stored: %v", rel)
 	}
 	m = serveIdentity(t, store, opStore, types.DirectionWithdrawal, 2)
+	// A returned false is a committed execution with that value: no success
+	// flag is derived for N3.
 	if er := m["execution_result"].(map[string]any); er["chain"] != "neo_n3" || fmt.Sprint(er["result"]) != "map[type:Boolean value:false]" || er["chunks"] != float64(1) {
 		t.Fatalf("N3 execution result: %v", er)
+	} else if _, ok := er["success"]; ok {
+		t.Fatalf("invented N3 success flag: %v", er)
+	}
+	if op := pick(t, serveOperations(t, store, opStore, 2), types.BridgeTypeMessage, types.DirectionWithdrawal); op["executionStatus"] != "executed" || op["executionAvailability"] != "executed" {
+		t.Fatalf("returned false is executed: %v", op)
 	}
 	if it := m["result_messages"].(map[string]any)["items"].([]any); len(it) != 1 || it[0].(map[string]any)["nonce"] != float64(1) || it[0].(map[string]any)["direction"] != "deposit" {
 		t.Fatalf("N3 result messages: %v", it)
@@ -248,5 +258,42 @@ func TestRecordedResultMessagesBothDirections(t *testing.T) {
 	}
 	if refs, err := opStore.ListResultMessages(datastore.OperationIdentity{BridgeType: types.BridgeTypeMessage, Direction: types.DirectionDeposit, Nonce: 2}); err != nil || len(refs) != 0 {
 		t.Fatalf("deposit 2: %v %v", refs, err)
+	}
+}
+
+// N3 execution is committed only when the bridge's executeMessage
+// completes: an application log whose execution faulted (a target that
+// faulted or aborted) yields no execution even if it lists an Execution
+// notification, while a HALT execution returning Boolean false is executed
+// with that typed value and no success flag. Synthetic executions.
+func TestN3ExecutionCommittedOnlyWhenHalted(t *testing.T) {
+	store, opStore := openRecoveryStore(t)
+	proc, err := NewN3EventProcessor(opStore, testNeoXBridgeHash, testMessageBridgeHash, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := NewN3Indexer(nil, store, opStore, nil, proc, []string{testNeoXBridgeHash, testMessageBridgeHash}, 0, 1, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.network = mainnetN3Network
+	mb, _ := util.Uint160DecodeStringLE(testMessageBridgeHash)
+	exec := func(vm vmstate.State, nonce uint64) state.Execution {
+		return state.Execution{Trigger: trigger.Application, VMState: vm, Events: []state.NotificationEvent{
+			{ScriptHash: mb, Name: "Execution", Item: stackitem.NewArray([]stackitem.Item{n3Int(nonce), n3Int(1), n3Int(0), stackitem.NewBool(false)})}}}
+	}
+	_, obs, err := idx.decodeN3Executions([]state.Execution{exec(vmstate.Fault, 7), exec(vmstate.Halt, 8)}, 9_000_000, "block", "tx", time.Unix(1_765_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(obs) != 1 || obs[0].Fact != datastore.FactExecution || obs[0].Identity.Nonce != 8 {
+		t.Fatalf("observations: %+v", obs)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(obs[0].Evidence.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["success"]; ok || string(payload["result"]) != `{"type":"Boolean","value":false}` {
+		t.Fatalf("payload: %s", obs[0].Evidence.Payload)
 	}
 }

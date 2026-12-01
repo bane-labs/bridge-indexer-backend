@@ -252,6 +252,10 @@ func TestExecutionResultShapes(t *testing.T) {
 	f.executed(chunked, `{"result":{"type":"ByteString","value":"AAE="},"chunks":[{"index":0,"position":"0:0","bytes":"28"},{"index":1,"position":"0:1","bytes":"020001"}]}`)
 	broken := f.sent(w, 2, "execute", 1)
 	f.executed(broken, `{"unexpected":true}`)
+	// An N3 payload carrying a Neo X-style flag but no typed result: no
+	// result, and no success flag is taken from it.
+	flagged := f.sent(w, 4, "execute", 1)
+	f.executed(flagged, `{"success":true}`)
 	f.sent(w, 3, "execute", 1)
 	if r := f.messageOf(1, w)["execution_result"].(map[string]any); r["chunks"] != float64(2) || r["result"].(map[string]any)["value"] != "AAE=" {
 		t.Fatalf("chunked: %v", r)
@@ -259,6 +263,10 @@ func TestExecutionResultShapes(t *testing.T) {
 	op := f.getQuery("/operations/2?bridge_type=message&direction=withdrawal", http.StatusOK)[0]
 	if op["message"].(map[string]any)["execution_result"] != nil || !slices.Contains(unknown(op), "message.execution_result") || op["executionStatus"] != "executed" {
 		t.Fatalf("malformed payload: %v", op)
+	}
+	op = f.getQuery("/operations/4?bridge_type=message&direction=withdrawal", http.StatusOK)[0]
+	if op["message"].(map[string]any)["execution_result"] != nil || !slices.Contains(unknown(op), "message.execution_result") {
+		t.Fatalf("N3 success flag accepted: %v", op)
 	}
 	if m := f.messageOf(3, w); m["execution_result"] != nil || m["result_messages"] == nil {
 		t.Fatalf("not executed: %v", m)
