@@ -228,9 +228,10 @@ func (os *OperationStore) UpdateTokenOperationCompletionByDestToken(
 }
 
 // UpdateMessageDepositMirror mirrors Neo->EVM message nonce/root observed on
-// NeoX into directional bridge state for message deposits (neo_n3->neo_x).
-// This is a best-effort fallback for historical windows where N3 MessageSend
-// source ops are missing, while NeoX has execution/root progression.
+// NeoX into directional bridge state for message deposits (neo_n3->neo_x):
+// the destination state from this Neo X observation, and a synthetic source
+// state (no N3 block, transaction or time). This is a best-effort fallback
+// for historical windows where N3 MessageSend source ops are missing.
 func (os *OperationStore) UpdateMessageDepositMirror(
 	nonce uint64,
 	root string,
@@ -253,44 +254,25 @@ func (os *OperationStore) UpdateMessageDepositMirror(
 
 	rootPtr := &root
 
-	var currentSrc types.ChainState
-	shouldUpdateSrc := true
-	if err := os.store.Get(bridgeSrcPrefix+instanceID, &currentSrc); err == nil {
-		if nonce < currentSrc.Nonce {
-			shouldUpdateSrc = false
-		} else if nonce == currentSrc.Nonce && currentSrc.Root != nil && *currentSrc.Root != "" {
-			shouldUpdateSrc = false
-		}
-	}
-	if shouldUpdateSrc {
-		srcState := BuildSourceChainState(&types.BridgeOperation{
-			Nonce:             nonce,
-			Root:              rootPtr,
-			SourceBlockHeight: 0,
-			SourceTxHash:      "",
-			Timestamp:         observedTime,
-		})
-		if err := os.store.Set(bridgeSrcPrefix+instanceID, srcState); err != nil {
+	// Source bookkeeping only: the nonce and root are the destination's
+	// view; the N3 request's block, transaction and time are unavailable
+	// here, and the N3 MessageSend replaces this state when it is indexed.
+	src := &types.ChainState{Synthetic: true, Nonce: nonce, Root: rootPtr, IndexedAt: time.Now()}
+	dst := BuildDestChainState(nonce, observedBlock, observedTxHash, observedTime, rootPtr)
+	var writes []WriteOp
+	for _, w := range []WriteOp{{Key: bridgeSrcPrefix + instanceID, Value: src}, {Key: bridgeDstPrefix + instanceID, Value: dst}} {
+		var current types.ChainState
+		if err := os.store.Get(w.Key, &current); err == nil && !shouldReplaceChainState(&current, w.Value.(*types.ChainState)) {
+			continue
+		} else if err != nil && err != ErrNotFound {
 			return err
 		}
+		writes = append(writes, w)
 	}
-
-	var currentDst types.ChainState
-	shouldUpdateDst := true
-	if err := os.store.Get(bridgeDstPrefix+instanceID, &currentDst); err == nil {
-		if nonce < currentDst.Nonce {
-			shouldUpdateDst = false
-		} else if nonce == currentDst.Nonce && currentDst.Root != nil && *currentDst.Root != "" {
-			shouldUpdateDst = false
-		}
+	if len(writes) == 0 {
+		return nil
 	}
-	if shouldUpdateDst {
-		dstState := BuildDestChainState(nonce, observedBlock, observedTxHash, observedTime, rootPtr)
-		if err := os.store.Set(bridgeDstPrefix+instanceID, dstState); err != nil {
-			return err
-		}
-	}
-	return nil
+	return os.store.BatchWrite(writes)
 }
 
 func (os *OperationStore) updateTokenDestBridgeStateFallback(

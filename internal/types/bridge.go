@@ -77,7 +77,9 @@ type BridgeOperation struct {
 
 // ChainState represents the latest observed state on one side of a directional bridge.
 type ChainState struct {
-	Synthetic   bool      `json:"synthetic,omitempty"` // destination bookkeeping without a destination-chain observation
+	// Bookkeeping without an observation on this side's chain: its block,
+	// transaction and time are not this side's (or are absent).
+	Synthetic   bool      `json:"synthetic,omitempty"`
 	Nonce       uint64    `json:"nonce"`
 	Root        *string   `json:"root,omitempty"`
 	BlockNumber uint64    `json:"block_number"`
