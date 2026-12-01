@@ -27,6 +27,7 @@ type StoreResultMessageRepair struct {
 	// block and time). "not_arrived": no arrival evidence is stored, so the
 	// completion at send is withdrawn and the relay is owed again.
 	Reason          string     `json:"reason"`
+	SentAt          time.Time  `json:"sent_at"`
 	DestTxHash      *string    `json:"dest_tx_hash,omitempty"`
 	DestBlockHeight *uint64    `json:"dest_block_height,omitempty"`
 	CompletedAt     *time.Time `json:"completion_timestamp,omitempty"`
@@ -37,9 +38,11 @@ type StoreResultMessageRepair struct {
 type DestinationStateRepair struct {
 	Before *types.ChainState `json:"before"`
 	After  *types.ChainState `json:"after"`
-	// "verified_arrival": the highest stored N3 arrival. "marked_synthetic":
-	// none is stored; the state is marked synthetic so it never counts as
-	// arrival.
+	// "verified_arrival": a synthetic state is replaced by the highest
+	// stored N3 arrival. "behind_arrival": a verified state below the
+	// highest stored arrival (one an older arrival replaced synthetic
+	// bookkeeping with) is raised to it. "marked_synthetic": no arrival is
+	// stored; the state is marked synthetic so it never counts as arrival.
 	Reason string `json:"reason"`
 }
 
@@ -97,7 +100,7 @@ func (os *OperationStore) RepairStoreResultArrival(apply bool) (*StoreResultRepa
 				it.Close()
 				return err
 			}
-			r := StoreResultMessageRepair{Nonce: op.Nonce, Type: *op.AMBMessageType, Before: string(op.Status)}
+			r := StoreResultMessageRepair{Nonce: op.Nonce, Type: *op.AMBMessageType, Before: string(op.Status), SentAt: op.Timestamp}
 			next := op
 			switch {
 			case l.Settlement != nil && (op.Status != types.StatusCompleted || op.DestTxHash == nil):
@@ -141,7 +144,7 @@ func (os *OperationStore) RepairStoreResultArrival(apply bool) (*StoreResultRepa
 			return err
 		case dst.Synthetic && best == nil:
 			// Already marked: nothing to do.
-		case dst.Synthetic || srcErr == nil && sentAsDestination(&src, &dst) || sentByStoreResult(txn, &dst):
+		case dst.Synthetic || srcErr == nil && sentAsDestination(&src, &dst) || sentByStoreResult(txn, &dst) || best != nil && dst.Nonce < bestNonce:
 			before := dst
 			after := dst
 			after.Synthetic = true
@@ -150,6 +153,9 @@ func (os *OperationStore) RepairStoreResultArrival(apply bool) (*StoreResultRepa
 				root := receivedRoot(best)
 				after = *BuildDestChainState(bestNonce, best.BlockHeight, best.TxHash, best.ObservedAt, &root)
 				reason = "verified_arrival"
+				if !before.Synthetic && !(srcErr == nil && sentAsDestination(&src, &before)) && !sentByStoreResult(txn, &before) {
+					reason = "behind_arrival"
+				}
 			}
 			plan.Destination = &DestinationStateRepair{Before: &before, After: &after, Reason: reason}
 			if apply {

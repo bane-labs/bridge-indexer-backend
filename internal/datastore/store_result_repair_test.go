@@ -157,3 +157,64 @@ func TestRepairMarksUnsupportedDestination(t *testing.T) {
 		t.Fatalf("empty store: %+v", r)
 	}
 }
+
+// Records in other states: a pending or stuck message with stored arrival
+// is completed from it; a completion with a real destination transaction
+// but no stored arrival is left as it is; a flagged synthetic destination
+// is replaced by the stored arrival; a verified destination below the
+// highest stored arrival is raised to it.
+func TestRepairOtherRecordStates(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, nil)
+	pendingOp := neoxMessage(2, types.AMBMessageTypeStoreOnly)
+	stuckOp := neoxMessage(3, types.AMBMessageTypeResult)
+	stuckOp.Status = types.StatusStuck
+	realOp := neoxMessage(4, types.AMBMessageTypeStoreOnly)
+	realOp.Status = types.StatusCompleted
+	tx, h := "0xrealarrival", uint64(777)
+	realOp.DestTxHash, realOp.DestBlockHeight, realOp.CompletionTimestamp = &tx, &h, &arrivalTime
+	for _, op := range []*types.BridgeOperation{pendingOp, stuckOp, realOp} {
+		if err := os.SaveOperation(op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.ApplyLifecycleObservations([]LifecycleObservation{n3Arrival(t, 2, 1, 0), n3Arrival(t, 3, 2, 8)}); err != nil {
+		t.Fatal(err)
+	}
+	flagged := BuildDestChainState(9, 109, "0xsend9", arrivalTime, nil)
+	flagged.Synthetic = true
+	bs := NewBridgeStateStore(s)
+	if err := bs.SaveBridgeState(&types.DirectionalBridgeState{InstanceID: neoxMessageInstance, BridgeType: types.BridgeTypeMessage, SrcChain: "neo_x", DstChain: "neo_n3", DestState: flagged}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := os.RepairStoreResultArrival(true)
+	if err != nil || r == nil || len(r.Messages) != 2 || r.Destination == nil || r.Destination.Reason != "verified_arrival" || r.Destination.After.Nonce != 3 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, n := range []uint64{2, 3} {
+		if op := legacy(t, os, n); !completedAt(op, n) {
+			t.Fatalf("%d: %+v", n, op)
+		}
+	}
+	if op := legacy(t, os, 4); op.Status != types.StatusCompleted || *op.DestTxHash != "0xrealarrival" {
+		t.Fatalf("real completion changed: %+v", op)
+	}
+	stuck := types.StatusStuck
+	mt := types.BridgeTypeMessage
+	if n, _ := os.CountOperations(OperationFilter{BridgeType: &mt, Status: &stuck}); n != 0 {
+		t.Fatalf("stuck index: %d", n)
+	}
+
+	// A verified destination left behind the highest stored arrival.
+	behind := BuildDestChainState(1, 901, "0xstore1", arrivalTime, nil)
+	if err := bs.SaveBridgeState(&types.DirectionalBridgeState{InstanceID: neoxMessageInstance, BridgeType: types.BridgeTypeMessage, SrcChain: "neo_x", DstChain: "neo_n3", DestState: behind}); err != nil {
+		t.Fatal(err)
+	}
+	r, err = os.RepairStoreResultArrival(true)
+	if err != nil || r == nil || len(r.Messages) != 0 || r.Destination.Reason != "behind_arrival" || r.Destination.After.Nonce != 3 || r.Destination.After.TxHash != "0xstore3" {
+		t.Fatalf("behind: %+v %v", r, err)
+	}
+	if again, _ := os.RepairStoreResultArrival(true); again != nil {
+		t.Fatalf("second run: %+v", again)
+	}
+}
