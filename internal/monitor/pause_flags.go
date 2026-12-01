@@ -10,10 +10,10 @@ import (
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
 	"github.com/nspcc-dev/neo-go/pkg/smartcontract"
 	"github.com/nspcc-dev/neo-go/pkg/util"
-	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 	"github.com/nspcc-dev/neo-go/pkg/vm/vmstate"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
+	"github.com/bane-labs/bridge-indexer-backend/pkg/n3"
 )
 
 // PauseReader reads one chain's bridge pause flags with read-only contract
@@ -136,33 +136,41 @@ func NeoXPauseReader(call func(ctx context.Context, to common.Address, data []by
 	}
 }
 
-// N3PauseReader reads the N3 NeoXBridge and MessageBridge flags. A token is
-// looked up as given (LE, the usual script hash notation) and as BE; an
-// unregistered token returns no bridge and stays unavailable.
+// N3PauseReader reads the N3 NeoXBridge and MessageBridge flags. Booleans
+// are decoded as the deployed contracts return them (see n3.Bool: struct
+// fields are Integer 0 or 1); anything else, a FAULT or an RPC error leaves
+// the flag unavailable, never unpaused. A token is looked up as given (LE,
+// the usual script hash notation) and as BE; an unregistered token returns
+// no bridge and stays unavailable.
 func N3PauseReader(invoke func(ctx context.Context, contract util.Uint160, method string, params []smartcontract.Parameter) (*result.Invoke, error), bridge, message util.Uint160) PauseReader {
-	read := func(ctx context.Context, contract util.Uint160, method string, params ...smartcontract.Parameter) (bool, bool) {
+	// read decodes a plain boolean getter (fields 0) or the paused field,
+	// the first of a contract struct with exactly that many fields:
+	// getNativeBridge (paused, totalDeposited, depositState, withdrawalState,
+	// config) and getTokenBridge (paused, depositState, withdrawalState, config).
+	read := func(ctx context.Context, fields int, contract util.Uint160, method string, params ...smartcontract.Parameter) (bool, bool) {
 		res, err := invoke(ctx, contract, method, params)
-		if err != nil || res.State != vmstate.Halt.String() || len(res.Stack) == 0 {
+		if err != nil || res == nil || res.State != vmstate.Halt.String() || len(res.Stack) != 1 {
 			return false, false
 		}
 		item := res.Stack[0]
-		if s, ok := item.Value().([]stackitem.Item); ok && item.Type() == stackitem.StructT && len(s) > 0 {
-			item = s[0] // getNativeBridge / getTokenBridge: paused is the first field
+		if fields > 0 {
+			f, ok := n3.Fields(item, fields)
+			if !ok {
+				return false, false
+			}
+			item = f[0]
 		}
-		if item.Type() != stackitem.BooleanT {
-			return false, false
-		}
-		v, err := item.TryBool()
-		return v, err == nil
+		return n3.Bool(item)
 	}
 	return func(ctx context.Context, tokens []string) map[string]bool {
 		out := map[string]bool{}
 		for flag, c := range map[string]struct {
+			fields   int
 			contract util.Uint160
 			method   string
-		}{flagBridge: {bridge, "isPaused"}, flagDeposits: {bridge, "depositsArePaused"}, flagNative: {bridge, "getNativeBridge"},
-			flagMessage: {message, "isPaused"}, flagSending: {message, "sendingIsPaused"}} {
-			if v, ok := read(ctx, c.contract, c.method); ok {
+		}{flagBridge: {0, bridge, "isPaused"}, flagDeposits: {0, bridge, "depositsArePaused"}, flagNative: {5, bridge, "getNativeBridge"},
+			flagMessage: {0, message, "isPaused"}, flagSending: {0, message, "sendingIsPaused"}} {
+			if v, ok := read(ctx, c.fields, c.contract, c.method); ok {
 				out[flag] = v
 			}
 		}
@@ -172,7 +180,7 @@ func N3PauseReader(invoke func(ctx context.Context, contract util.Uint160, metho
 				if err != nil {
 					continue
 				}
-				if v, ok := read(ctx, bridge, "getTokenBridge", smartcontract.Parameter{Type: smartcontract.Hash160Type, Value: h}); ok {
+				if v, ok := read(ctx, 4, bridge, "getTokenBridge", smartcontract.Parameter{Type: smartcontract.Hash160Type, Value: h}); ok {
 					out[tokenFlag(t)] = v
 					break
 				}

@@ -284,6 +284,8 @@ Each check reads the pause flags of the bridge contracts on both chains with rea
 | Message deposit | N3 MessageBridge `isPaused`, `sendingIsPaused` | Neo X `messageBridgePaused` |
 | Message withdrawal | Neo X `messageBridgePaused`, `sendingPaused` | N3 MessageBridge `isPaused` |
 
+The deployed N3 contracts (NeoXBridge 3.0.0, MessageBridge 1.0.0) push booleans as integers: `getNativeBridge` and `getTokenBridge` return an Array whose first field, `paused`, is Integer 0 or 1. A flag is read as a Boolean or as Integer 0 or 1, from a struct with exactly the documented fields (5 native, 4 token). Any other value, a FAULT or an RPC error leaves it unavailable.
+
 Token-pair flags pause only that pair: it is listed in its direction's `pausedInstances`, and the direction's `paused` reflects the bridge-level flags. Message execution pauses (`executingPaused`) block neither request nor arrival and are not direction pauses. A `null` pause is not confirmation of a pause: the direction counts as open and raises `pause_unavailable`. The pre-v1 `deposits_paused`/`withdrawals_paused` fields still come from Neo X pause events observed since start.
 
 ### Verdict

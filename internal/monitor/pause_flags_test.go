@@ -69,10 +69,10 @@ func TestN3PauseReader(t *testing.T) {
 			return halt(stackitem.NewBool(true)), nil
 		case contract == bridge && method == "depositsArePaused":
 			return halt(stackitem.NewBool(false)), nil
-		case contract == bridge && method == "getNativeBridge":
-			return halt(stackitem.NewStruct([]stackitem.Item{stackitem.NewBool(false), stackitem.Make(0)})), nil
+		case contract == bridge && method == "getNativeBridge": // a Struct with Boolean fields is accepted too
+			return halt(stackitem.NewStruct([]stackitem.Item{stackitem.NewBool(false), stackitem.Make(0), stackitem.Null{}, stackitem.Null{}, stackitem.Null{}})), nil
 		case contract == bridge && method == "getTokenBridge" && params[0].Value.(util.Uint160) == token:
-			return halt(stackitem.NewStruct([]stackitem.Item{stackitem.NewBool(true), stackitem.Make(0)})), nil
+			return halt(stackitem.NewStruct([]stackitem.Item{stackitem.NewBool(true), stackitem.Null{}, stackitem.Null{}, stackitem.Null{}})), nil
 		case contract == bridge && method == "getTokenBridge":
 			return halt(stackitem.Null{}), nil // unregistered
 		case contract == message && method == "isPaused":

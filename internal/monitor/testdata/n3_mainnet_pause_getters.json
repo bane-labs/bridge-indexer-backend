@@ -1,0 +1,681 @@
+{
+ "_source": "Read-only invokefunction results captured 2026-12-01 from public N3 mainnet nodes (neo-go 0.123.0, C# Neo 3.10.2) between the block counts shown. NeoXBridge 0xbb19cfc864b73159277e1fd39694b3fd5fc613d2 (NEF checksum 3600761223 = release 3.0.0), MessageBridge 0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11 (4203820092 = release 1.0.0). Bounded: plain pause getters, getNativeBridge, getRegisteredTokens, getTokenBridge for the registered tokens, getExecutableState(1..3) on one node.",
+ "nodes": {
+  "csharp": {
+   "blockcount_after": 15356485,
+   "blockcount_before": 15356482,
+   "contracts": {
+    "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2": {
+     "name": "NeoXBridge",
+     "nef_checksum": 3600761223,
+     "updatecounter": 2
+    },
+    "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11": {
+     "name": "MessageBridge",
+     "nef_checksum": 4203820092,
+     "updatecounter": 0
+    }
+   },
+   "invocations": {
+    "bridge.depositsArePaused": {
+     "exception": null,
+     "script": "wh8MEWRlcG9zaXRzQXJlUGF1c2VkDBTSE8Zf/bOUltMffidZMbdkyM8Zu0FifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getNativeBridge": {
+     "exception": null,
+     "script": "wh8MD2dldE5hdGl2ZUJyaWRnZQwU0hPGX/2zlJbTH34nWTG3ZMjPGbtBYn1bUg==",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Integer",
+         "value": "14470885795054"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "3029"
+          },
+          {
+           "type": "ByteString",
+           "value": "P2XpMc67tiyhePpt9zx3TXdfhvza6lt0GLIn7xiUae8="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "2265"
+          },
+          {
+           "type": "ByteString",
+           "value": "mf4p7/oRNL7iY59PIlSVI/ihLHQaLcBnOxqt0V7e2L8="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "10000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "40000000000000"
+          },
+          {
+           "type": "ByteString",
+           "value": "z3bii9AGLEpHjuNVYQETGfPPpNI="
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getRegisteredTokens": {
+     "exception": null,
+     "script": "wh8ME2dldFJlZ2lzdGVyZWRUb2tlbnMMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "ByteString",
+         "value": "8S9Rm8HJ3Fa3dr5XInppRRl20Vc="
+        },
+        {
+         "type": "ByteString",
+         "value": "9WPqQLwoPU0OBcSOowWz8qBzQO8="
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getTokenBridge(0x57d1761945697a2257be76b756dcc9c19b512ff1)": {
+     "exception": null,
+     "script": "DBTxL1GbwcncVrd2vlciemlFGXbRVxHAHwwOZ2V0VG9rZW5CcmlkZ2UMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "27"
+          },
+          {
+           "type": "ByteString",
+           "value": "XHRBaUge/PzuJlDC9iqDUihPDHjZyK8HMq4A8QDWvIM="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "26"
+          },
+          {
+           "type": "ByteString",
+           "value": "CgJzxXDB33eniVW0/tW+kJxlWvDkq7lAq2oYSsQCvqo="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "BtG1JoMdJInEtH6l8tD2XODeFug="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getTokenBridge(0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5)": {
+     "exception": null,
+     "script": "DBT1Y+pAvCg9TQ4FxI6jBbPyoHNA7xHAHwwOZ2V0VG9rZW5CcmlkZ2UMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "225"
+          },
+          {
+           "type": "ByteString",
+           "value": "V66WMDfzaGS8mIISIZyfxKpXHEItvGYdpqDItxYeQZk="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "194"
+          },
+          {
+           "type": "ByteString",
+           "value": "LCuIeiiwzzZVIkR1kfrn82jzAN+gXQDnglWK2IlX6Uw="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "j4Imu+c+PNkvg/vWQ/30g9w2h8I="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1"
+          },
+          {
+           "type": "Integer",
+           "value": "100000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.isPaused": {
+     "exception": null,
+     "script": "wh8MCGlzUGF1c2VkDBTSE8Zf/bOUltMffidZMbdkyM8Zu0FifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.executingIsPaused": {
+     "exception": null,
+     "script": "wh8MEWV4ZWN1dGluZ0lzUGF1c2VkDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.isPaused": {
+     "exception": null,
+     "script": "wh8MCGlzUGF1c2VkDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.sendingIsPaused": {
+     "exception": null,
+     "script": "wh8MD3NlbmRpbmdJc1BhdXNlZAwUEb3I1cvcZnrOwdLy4kpI953FnN5BYn1bUg==",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    }
+   },
+   "useragent": "/Neo:3.10.2/"
+  },
+  "neogo": {
+   "blockcount_after": 15356481,
+   "blockcount_before": 15356480,
+   "contracts": {
+    "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2": {
+     "name": "NeoXBridge",
+     "nef_checksum": 3600761223,
+     "updatecounter": 2
+    },
+    "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11": {
+     "name": "MessageBridge",
+     "nef_checksum": 4203820092,
+     "updatecounter": 0
+    }
+   },
+   "invocations": {
+    "bridge.depositsArePaused": {
+     "exception": null,
+     "script": "wh8MEWRlcG9zaXRzQXJlUGF1c2VkDBTSE8Zf/bOUltMffidZMbdkyM8Zu0FifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getNativeBridge": {
+     "exception": null,
+     "script": "wh8MD2dldE5hdGl2ZUJyaWRnZQwU0hPGX/2zlJbTH34nWTG3ZMjPGbtBYn1bUg==",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Integer",
+         "value": "14470885795054"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "3029"
+          },
+          {
+           "type": "ByteString",
+           "value": "P2XpMc67tiyhePpt9zx3TXdfhvza6lt0GLIn7xiUae8="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "2265"
+          },
+          {
+           "type": "ByteString",
+           "value": "mf4p7/oRNL7iY59PIlSVI/ihLHQaLcBnOxqt0V7e2L8="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "10000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "40000000000000"
+          },
+          {
+           "type": "ByteString",
+           "value": "z3bii9AGLEpHjuNVYQETGfPPpNI="
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getRegisteredTokens": {
+     "exception": null,
+     "script": "wh8ME2dldFJlZ2lzdGVyZWRUb2tlbnMMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "ByteString",
+         "value": "8S9Rm8HJ3Fa3dr5XInppRRl20Vc="
+        },
+        {
+         "type": "ByteString",
+         "value": "9WPqQLwoPU0OBcSOowWz8qBzQO8="
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getTokenBridge(0x57d1761945697a2257be76b756dcc9c19b512ff1)": {
+     "exception": null,
+     "script": "DBTxL1GbwcncVrd2vlciemlFGXbRVxHAHwwOZ2V0VG9rZW5CcmlkZ2UMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "27"
+          },
+          {
+           "type": "ByteString",
+           "value": "XHRBaUge/PzuJlDC9iqDUihPDHjZyK8HMq4A8QDWvIM="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "26"
+          },
+          {
+           "type": "ByteString",
+           "value": "CgJzxXDB33eniVW0/tW+kJxlWvDkq7lAq2oYSsQCvqo="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "BtG1JoMdJInEtH6l8tD2XODeFug="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.getTokenBridge(0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5)": {
+     "exception": null,
+     "script": "DBT1Y+pAvCg9TQ4FxI6jBbPyoHNA7xHAHwwOZ2V0VG9rZW5CcmlkZ2UMFNITxl/9s5SW0x9+J1kxt2TIzxm7QWJ9W1I=",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "225"
+          },
+          {
+           "type": "ByteString",
+           "value": "V66WMDfzaGS8mIISIZyfxKpXHEItvGYdpqDItxYeQZk="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "194"
+          },
+          {
+           "type": "ByteString",
+           "value": "LCuIeiiwzzZVIkR1kfrn82jzAN+gXQDnglWK2IlX6Uw="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "j4Imu+c+PNkvg/vWQ/30g9w2h8I="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1"
+          },
+          {
+           "type": "Integer",
+           "value": "100000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "bridge.isPaused": {
+     "exception": null,
+     "script": "wh8MCGlzUGF1c2VkDBTSE8Zf/bOUltMffidZMbdkyM8Zu0FifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.executingIsPaused": {
+     "exception": null,
+     "script": "wh8MEWV4ZWN1dGluZ0lzUGF1c2VkDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.getExecutableState(1)": {
+     "exception": "at instruction 5351 (THROW): unhandled exception: \"Executable state not found\"",
+     "script": "ERHAHwwSZ2V0RXhlY3V0YWJsZVN0YXRlDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [],
+     "state": "FAULT"
+    },
+    "message.getExecutableState(2)": {
+     "exception": null,
+     "script": "EhHAHwwSZ2V0RXhlY3V0YWJsZVN0YXRlDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "1"
+        },
+        {
+         "type": "Integer",
+         "value": "1766572425357"
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.getExecutableState(3)": {
+     "exception": null,
+     "script": "ExHAHwwSZ2V0RXhlY3V0YWJsZVN0YXRlDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "1"
+        },
+        {
+         "type": "Integer",
+         "value": "1766573150662"
+        }
+       ]
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.isPaused": {
+     "exception": null,
+     "script": "wh8MCGlzUGF1c2VkDBQRvcjVy9xmes7B0vLiSkj3ncWc3kFifVtS",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    },
+    "message.sendingIsPaused": {
+     "exception": null,
+     "script": "wh8MD3NlbmRpbmdJc1BhdXNlZAwUEb3I1cvcZnrOwdLy4kpI953FnN5BYn1bUg==",
+     "stack": [
+      {
+       "type": "Boolean",
+       "value": false
+      }
+     ],
+     "state": "HALT"
+    }
+   },
+   "useragent": "/NEO-GO:0.123.0/"
+  }
+ }
+}
