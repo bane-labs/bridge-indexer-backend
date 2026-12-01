@@ -229,7 +229,7 @@ The `Store` events do not carry the deadline, and it never changes once stored. 
 The reader runs in the server, always on:
 - Every minute it reads at most 20 messages that have arrived (settlement evidence), are executable or of unknown type, and have no stored deadline.
 - It selects them from the existing lifecycle records, so records indexed before it existed are covered without a replay.
-- A failed read, or one that finds no state, is retried after an hour, and it does not hold back the others.
+- A failed read, or one that finds no state, is retried after an hour (or at once after a restart), and it does not hold back the others.
 - A deadline earlier than the message's own arrival is rejected, and so is any change to a stored deadline.
 
 `executionAvailability`, in order:

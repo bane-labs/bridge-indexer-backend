@@ -331,7 +331,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "proven_through_time": {
-                    "description": "Block time of ProvenThrough, when its checkpoint recorded one. Absent\ndestination evidence is proven up to this time.",
+                    "description": "Block time of proven_through, when its checkpoint recorded one. Absent\ndestination evidence is proven up to this time.",
                     "type": "string",
                     "format": "date-time"
                 },
@@ -1216,7 +1216,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "last_block_time": {
-                    "description": "Block time of LastBlockHeight. Zero in checkpoints saved before it existed.",
+                    "description": "Block time of last_block_height. Absent in checkpoints saved before it existed.",
                     "type": "string",
                     "format": "date-time"
                 },

@@ -74,7 +74,7 @@ type DestinationCoverage struct {
 	Chain         string `json:"chain"`
 	Proven        bool   `json:"proven"`
 	ProvenThrough uint64 `json:"proven_through"`
-	// Block time of ProvenThrough, when its checkpoint recorded one. Absent
+	// Block time of proven_through, when its checkpoint recorded one. Absent
 	// destination evidence is proven up to this time.
 	ProvenThroughTime *time.Time `json:"proven_through_time,omitempty" format:"date-time"`
 	// Deprecated: never set; index-located ranges do not count as coverage.
