@@ -275,7 +275,7 @@ func (p *projector) project(op types.BridgeOperation) (Operation, error) {
 	}
 	switch {
 	case op.BridgeType == types.BridgeTypeMessage && l.Execution != nil:
-		executed(l.Execution) // a failed target result is still executed
+		executed(l.Execution) // whatever the result: a Neo X allowed failure (success false) or any N3 return value
 		if out.Message.Type == nil {
 			out.Lifecycle.Unknown = append(out.Lifecycle.Unknown, "message.type")
 		}

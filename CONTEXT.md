@@ -33,7 +33,7 @@ An arrived asset operation whose funds await a successful claim.
 The destination transaction that delivers funds from a previously claimable asset operation.
 
 **Executable message**
-A message that can be executed after arrival. Its recorded execution result may report that a target action failed.
+A message that can be executed after arrival. On Neo X its recorded result carries the contract's success flag, which is false when a target call that was allowed to fail failed. On N3 it is the value the target returned, with no success flag. A target that faults on N3, or a failure that was not allowed on Neo X, leaves the message unexecuted.
 
 **Store-only message**
 A message delivered for storage with no execution requirement.

@@ -18,17 +18,20 @@ type ExecutionResult struct {
 	// Chain that executed the message: "neo_x" (N3 to Neo X messages) or
 	// "neo_n3" (Neo X to N3 messages).
 	Chain string `json:"chain" enums:"neo_x,neo_n3"`
-	// Neo X only: the target call's success flag. False when the call
-	// failed and the message allowed failure (a call that may not fail
-	// reverts the execution, which then does not happen).
+	// Neo X only: the contract's success flag for the target call. False
+	// when the call failed and the message allowed failure; the execution
+	// is still committed. A failing call that was not allowed to fail
+	// reverts the execution, which then does not happen.
 	Success *bool `json:"success,omitempty"`
 	// Neo X only: the call's raw return data (revert data when it failed),
 	// hex with 0x prefix; "0x" is empty.
 	ReturnData *string `json:"return_data,omitempty"`
-	// N3 only: the target call's return value as a typed stack item in
-	// neo-go typed JSON (ByteString and Buffer values base64; a void method
-	// gives {"type":"Any"}). A failing N3 call aborts the execution, so
-	// there is no failed N3 result.
+	// N3 only: the value the target method returned, as a typed stack item
+	// in neo-go typed JSON (ByteString and Buffer values base64; a void
+	// method gives {"type":"Any"}). N3 has no success flag and none is
+	// derived: a returned Boolean false is a successful call's value. A
+	// target invocation that faults or aborts is not caught by the bridge,
+	// so no execution is committed and there is no result.
 	Result json.RawMessage `json:"result,omitempty" swaggertype:"object"`
 	// N3 only: the number of Execution events. 1: the result was emitted
 	// whole. More: its StdLib serialization exceeded the contract's

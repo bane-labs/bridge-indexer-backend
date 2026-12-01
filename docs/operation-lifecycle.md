@@ -197,7 +197,7 @@ Native operations use the same execution fields as token operations. A new, unre
 | --- | --- |
 | `settlementStatus` | `settled` when arrival evidence exists (root update or per-message Store on the destination chain). `not_settled` only when destination coverage is proven (see below). Absent: unknown. |
 | `settledAt`, `settlement_tx_hash` | Block time and transaction of the original arrival. Present with `settlementStatus`; null when `not_settled`. Never replaced by a later claim or execution. |
-| `executionStatus` | `executed` with distribution, claim or message execution evidence (a failed target result is still executed). `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
+| `executionStatus` | `executed` with distribution, claim or message execution evidence, whatever the message's result: a Neo X result with `success = false` (an allowed failure) or any N3 return value, including `false`. `not_executed` only when coverage proves the absence. `null` for store and result messages: execution does not apply. Absent: unknown. |
 | `execution_tx_hash` | The distribution, claim or execution transaction. Present with `executionStatus`; null unless executed. It can equal `settlement_tx_hash` for immediate distribution. |
 | `executionAvailability` | Whether the operation can still execute: `executed`, `open`, `expired`, `unknown` or `not_applicable`. Always present. See [Execution deadline and availability](#execution-deadline-and-availability). |
 | `executionDeadline` | The execution deadline the destination contract recorded for this executable message (RFC 3339, UTC; N3 keeps milliseconds). Null when execution does not apply (assets, store and result messages). Absent: unknown, also listed in `lifecycle.unknown`. |
@@ -253,7 +253,8 @@ What the deployed MessageBridge 1.0.0 contracts do:
 | | Neo X (executes N3 to Neo X messages) | N3 (executes Neo X to N3 messages) |
 | --- | --- | --- |
 | Execution event | `Execution(nonce, (bool success, bytes returnData))`, emitted on every execution | `Execution(nonce, numberOfChunks, index, result)`, emitted on every execution. The typed result comes in one event; if its StdLib serialization is larger than `maxMessageSize`, the serialized result is split into chunks across events |
-| A failing target call | With `allowFailure`: executed, with `success = false` and the revert data. Without it: the transaction reverts, so there is no execution | The transaction faults: no execution, and the message stays executable until its deadline |
+| A target method that returns | Executed, with `success = true` and the return data | Executed, with the returned value as `result`, whatever it is (`false` included). There is no success flag |
+| A failing or aborting target call | With `allowFailure`: executed, with `success = false` and the revert data (`ExecutionManager.sol:48-62`). Without it: `ExecutionFailed` reverts `executeMessage`, so there is no execution | The bridge does not catch it (`ExecutionManagerContract.java:97`, `MessageBridgeImpl.java:235`), so `executeMessage` does not complete: no executed flag, stored result or Execution event is committed. The message stays executable until its deadline |
 | `storeResult` | Only decides whether the result is stored (`evmExecutionResults`) | Only decides whether the serialized result is stored |
 | Sending a result back | `sendResultMessage(nonce)`: anyone, paying the fee, only for a stored message with a stored result. The body is `abi.encode(Result)` and the metadata carries `relatedMessageNonce` | `sendResultMessage(nonce, …)`: anyone, paying the fee, only for a stored result no larger than `maxMessageSize`, so a chunked result cannot be sent back under the same configuration. The body is the serialized result and the metadata carries `initialMessageNonce` |
 | Repeated sends | Allowed: there is no guard | Allowed: there is no guard |
@@ -270,7 +271,8 @@ The recorded mainnet flow is in [docs/fixtures/message-results.json](fixtures/me
 
 - **`message.execution_result`:** the emitted result, read from the indexed Execution evidence (`lifecycle.execution` keeps the raw event and the N3 chunks). It is present with execution evidence, whatever `store_result` says.
   - Neo X: `{chain: "neo_x", success, return_data}`. `return_data` is the raw call return or revert data, `0x`-prefixed hex; `"0x"` is empty.
-  - N3: `{chain: "neo_n3", result, chunks}`. `result` is the typed stack item in neo-go typed JSON (`ByteString` and `Buffer` values in base64; a void method gives `{"type":"Any"}`). With `chunks > 1`, `result` is reassembled from the chunks and deserialized.
+  - N3: `{chain: "neo_n3", result, chunks}`. `result` is the value the target method returned, as a typed stack item in neo-go typed JSON (`ByteString` and `Buffer` values in base64; a void method gives `{"type":"Any"}`). With `chunks > 1`, `result` is reassembled from the chunks and deserialized.
+    - N3 has no success flag, and none is derived. A returned `false` is the successful call's value, not a failure. For example, the recorded result of Neo X to N3 message 2 is a returned Boolean `false`.
   - Interpretation: none. The application's meaning is not guessed.
   - Unknown shape: an execution payload without the expected shape leaves the field absent and lists `message.execution_result` in `lifecycle.unknown`.
 - **`message.result_messages`:** for executable messages. It is also given when the type is not indexed but execution evidence exists, or a result message names the message.

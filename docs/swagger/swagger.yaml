@@ -945,10 +945,12 @@ definitions:
         type: integer
       result:
         description: |-
-          N3 only: the target call's return value as a typed stack item in
-          neo-go typed JSON (ByteString and Buffer values base64; a void method
-          gives {"type":"Any"}). A failing N3 call aborts the execution, so
-          there is no failed N3 result.
+          N3 only: the value the target method returned, as a typed stack item
+          in neo-go typed JSON (ByteString and Buffer values base64; a void
+          method gives {"type":"Any"}). N3 has no success flag and none is
+          derived: a returned Boolean false is a successful call's value. A
+          target invocation that faults or aborts is not caught by the bridge,
+          so no execution is committed and there is no result.
         type: object
       return_data:
         description: |-
@@ -957,9 +959,10 @@ definitions:
         type: string
       success:
         description: |-
-          Neo X only: the target call's success flag. False when the call
-          failed and the message allowed failure (a call that may not fail
-          reverts the execution, which then does not happen).
+          Neo X only: the contract's success flag for the target call. False
+          when the call failed and the message allowed failure; the execution
+          is still committed. A failing call that was not allowed to fail
+          reverts the execution, which then does not happen.
         type: boolean
     type: object
   internal_api.IndexerStateResponse:
