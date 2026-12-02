@@ -1,6 +1,10 @@
 package datastore
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 	// Restored from the stored source operation; a dry run writes nothing.
@@ -22,7 +26,7 @@ func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 	if r, err = bs.RepairMessageDepositSourceProvenance(true); err != nil || !r.Applied {
 		t.Fatalf("apply: %+v %v", r, err)
 	}
-	if r, err = bs.RepairMessageDepositSourceProvenance(true); r != nil || err != nil {
+	if r, err = bs.RepairMessageDepositSourceProvenance(true); err != nil || r.Action != "none" || r.Applied || r.Reason != "the source state has source provenance" {
 		t.Fatalf("second run: %+v %v", r, err)
 	}
 
@@ -36,7 +40,8 @@ func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 	if st, _ := bs2.GetBridgeState(messageDeposit); !st.DestState.ObservedAt.Equal(neoxRelayTime) {
 		t.Fatalf("destination touched: %+v", st.DestState)
 	}
-	if r, err = bs2.RepairMessageDepositSourceProvenance(true); r != nil || err != nil {
+	if r, err = bs2.RepairMessageDepositSourceProvenance(true); err != nil || r.Action != "none" || r.Applied ||
+		r.Reason != "already marked unavailable: no N3 source operation stored at this nonce" {
 		t.Fatalf("idempotent: %+v %v", r, err)
 	}
 
@@ -59,7 +64,43 @@ func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 	if err := s3.Set(bridgeSrcPrefix+messageDeposit, BuildSourceChainState(messageSend(15, 0, "0xgenesis", n3SendTime, "aa"))); err != nil {
 		t.Fatal(err)
 	}
-	if r, err = bs3.RepairMessageDepositSourceProvenance(true); r != nil || err != nil {
+	if r, err = bs3.RepairMessageDepositSourceProvenance(true); err != nil || r.Action != "none" || r.Applied {
 		t.Fatalf("block 0 with a transaction: %+v %v", r, err)
+	}
+}
+
+// #66: a source state marked synthetic after #50 while the N3 request of its
+// nonce is not stored, although earlier requests are. The preview says so
+// (the latest stored request is below the state's nonce) and never borrows
+// that request's provenance; once the request is stored, it is restored.
+func TestSourceProvenancePreviewLatestRequestNotStored(t *testing.T) {
+	_, bs, opStore := newProvenanceStores(t)
+	for nonce := uint64(10); nonce <= 11; nonce++ {
+		if err := opStore.SaveOperation(messageSend(nonce, 2300+nonce, fmt.Sprintf("0xsend%d", nonce), n3SendTime, "bb")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The live Neo X mirror (since #50) for nonce 12: synthetic source
+	// bookkeeping.
+	if err := opStore.UpdateMessageDepositMirror(12, "cc", 5012, "0xrelay12", neoxRelayTime); err != nil {
+		t.Fatal(err)
+	}
+	r, err := bs.RepairMessageDepositSourceProvenance(true)
+	if err != nil || r.Action != "none" || r.Applied || r.LatestStoredSourceNonce == nil || *r.LatestStoredSourceNonce != 11 ||
+		r.Reason != "already marked unavailable: no N3 source operation stored at this nonce" {
+		t.Fatalf("preview: %+v %v", r, err)
+	}
+	if after := sourceState(t, bs); !after.Synthetic || after.Nonce != 12 || after.TxHash != "" || after.BlockNumber != 0 || !after.ObservedAt.IsZero() {
+		t.Fatalf("another nonce's provenance used: %+v", after)
+	}
+
+	// The request of nonce 12 is stored (for example recovered): restored
+	// from it, and only from it.
+	if err := opStore.SaveOperation(messageSend(12, 2312, "0xsend12", n3SendTime.Add(time.Minute), "cc")); err != nil {
+		t.Fatal(err)
+	}
+	r, err = bs.RepairMessageDepositSourceProvenance(false)
+	if err != nil || r.Action != "restored" || r.After.TxHash != "0xsend12" || r.After.BlockNumber != 2312 || *r.LatestStoredSourceNonce != 12 {
+		t.Fatalf("restorable: %+v %v", r, err)
 	}
 }

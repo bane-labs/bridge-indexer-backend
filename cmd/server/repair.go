@@ -22,10 +22,13 @@ func newRepairCommand() *cobra.Command {
 	source := &cobra.Command{
 		Use:   "message-source-provenance",
 		Short: "Repair the N3 -> Neo X message source state mirrored from Neo X (block 0, Neo X time)",
-		Long: `Reads only the message|neo_n3->neo_x source state and the N3 source operation
-at its nonce. When that state has no source transaction, it is restored from
-the stored source operation (its N3 block, transaction and block time) or,
-without one, marked synthetic with block, transaction and time unavailable.
+		Long: `Reads only the message|neo_n3->neo_x source state and the stored N3 source
+operations, and prints a diagnosis: the action, its reason, and the highest
+stored source nonce (latest_stored_source_nonce; below the state's nonce, the
+latest N3 request is not stored). When the state has no source transaction, it
+is restored from the stored source operation at its nonce (its N3 block,
+transaction and block time) or, without one, marked synthetic with block,
+transaction and time unavailable. Another nonce's operation is never used.
 Without --apply nothing is written. Stop the server first: Badger allows one
 process. No chain RPC, scan or recovery is run.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -51,7 +54,7 @@ process. No chain RPC, scan or recovery is run.`,
 				return err
 			}
 			if r == nil {
-				fmt.Println("nothing to repair: the message deposit source state has source provenance, is already marked unavailable, or is absent")
+				fmt.Println("nothing to repair: no message deposit source state is stored")
 				return nil
 			}
 			out, err := json.MarshalIndent(r, "", "  ")
@@ -59,7 +62,10 @@ process. No chain RPC, scan or recovery is run.`,
 				return err
 			}
 			fmt.Println(string(out))
-			if !apply {
+			switch {
+			case r.Action == "none":
+				fmt.Println("nothing to repair: " + r.Reason)
+			case !apply:
 				fmt.Println("dry run: re-run with --apply to write the 'after' state")
 			}
 			return nil
