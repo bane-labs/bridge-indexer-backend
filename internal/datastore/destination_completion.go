@@ -174,15 +174,16 @@ func raiseDestNonce(txn *badger.Txn, instance string, c DestinationCompletion) e
 }
 
 // inferTokenSourceTxn finds the source token paired with dstToken in the
-// stored bridge metadata, from this direction or else the opposite one.
+// stored bridge metadata, from this direction or else the opposite one. It
+// is a best-effort hint for the destination-state fallback: an undecodable
+// metadata entry is skipped, as before, rather than failing the checkpoint.
 func inferTokenSourceTxn(txn *badger.Txn, srcChain, dstChain, dstToken string) (string, bool, error) {
 	var states []types.DirectionalBridgeState
 	it := txn.NewIterator(badger.IteratorOptions{Prefix: []byte(bridgeStatePrefix)})
 	for it.Rewind(); it.Valid(); it.Next() {
 		var s types.DirectionalBridgeState
-		if err := it.Item().Value(func(v []byte) error { return json.Unmarshal(v, &s) }); err != nil {
-			it.Close()
-			return "", false, err
+		if it.Item().Value(func(v []byte) error { return json.Unmarshal(v, &s) }) != nil {
+			continue
 		}
 		if s.BridgeType == types.BridgeTypeToken && s.SrcToken != nil && s.DstToken != nil {
 			states = append(states, s)
