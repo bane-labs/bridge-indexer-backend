@@ -28,7 +28,7 @@ Every section has a `read`.
 ## Snapshot guarantees
 
 - **Neo X:** every call of one refresh runs at block `as_of.height` (`height_kind: block`), so sections read in that refresh are mutually consistent.
-- **N3:** each section is a single invocation, so it is internally consistent. Invocations run on the latest state of whichever pooled endpoint answers, so one refresh can span blocks. `as_of.height` (`height_kind: at_least`) is a lower bound: before the invocations the collector reads `getblockcount` from every configured N3 endpoint and takes the lowest. N3 blocks are final and a node's height only grows, so no later invocation runs below that height. An endpoint that balances over several nodes counts as one endpoint here, so the bound holds only if those nodes do not lag each other.
+- **N3:** each section is a single invocation, so it is internally consistent. Invocations run on the latest state of whichever pooled endpoint answers, so one refresh can span blocks. `as_of.height` (`height_kind: at_least`) is a lower bound: before the invocations the collector reads `getblockcount` from every configured N3 endpoint and takes the lowest. N3 blocks are final and a node's height only grows, so no later invocation runs below that height. An endpoint that balances over several nodes counts as one endpoint here, so the bound holds only if those nodes do not lag each other. While any configured N3 endpoint is unavailable, the bound cannot be read, so every N3 section (bridges, registry and token sides) becomes `stale`, or `unavailable` before its first read, with `height_unavailable`, even though indexing continues. Skipping that endpoint is not an option: invocations still reach it once it answers, and it may then lag the others.
 - **Across chains:** N3 and Neo X are read independently. Values shown side by side, such as deposit nonces, are not an atomic cross-chain comparison, and a difference may be a relay in flight.
 
 ## Units
@@ -66,7 +66,7 @@ Every other outcome is `incomplete`, with the cause in `discovery_error`:
 | `decode_error` | The response could not be decoded. |
 | `bound_reached` | More than 64 tokens. |
 
-An incomplete discovery is never taken as the end. The read becomes stale or unavailable, and `tokens` stays the last complete list. Pair getters are still read for the tokens it found.
+An incomplete discovery is never taken as the end. The read becomes stale or unavailable, and `tokens` stays the last complete list. Pair getters are still read for that list, for the tokens this discovery found and for every token read before, so a side found by an earlier, longer discovery is refreshed too: it is fresh only when read in this refresh, and stale with its last good values otherwise. A complete discovery drops the sides of tokens it no longer lists.
 
 **Pairs.** There is one pair per (N3 token, Neo X token) that either chain's pair getter names. Each side's `counterpart_token` is that contract's view.
 
@@ -77,7 +77,7 @@ An incomplete discovery is never taken as the end. The read becomes stale or una
 | `one_sided` | One side is fresh, and the other chain's fresh, complete registry lacks its counterpart. |
 | `unknown` | A side is stale or unavailable, or the other registry is not both fresh and complete. |
 
-Stale and fresh values never confirm a pair. `consistency_reason` gives the rule that applied.
+Stale and fresh values never confirm a pair: a side or registry confirms only when its `last_success_at` is its chain's latest `last_attempt_at`. `consistency_reason` gives the rule that applied.
 
 ## Fixtures
 
