@@ -587,16 +587,20 @@ Relay counts and alerts use lifecycle evidence, so only the legacy status was wr
 - The live Neo X processor records its completions. The Neo X checkpoint applies them in its own transaction, as recovery applies its recorded completions, so they commit with the checkpoint they belong to.
 - A concurrent commit to the record, its deferred completion or its status makes the transaction conflict, and the retry decides again.
 - **Token completions** look the pair up by a range scan, and Badger cannot detect a record inserted into a scanned range. So a source checkpoint storing a token operation still pending deletes the (absent) deferred keys a completion could write, which forces such a completion to conflict.
+- **Errors:** a completion that cannot be read or written now fails the Neo X checkpoint, and the range is retried, instead of being logged and skipped. Only the best-effort token-source hint used for a destination-state fallback skips an undecodable bridge-metadata entry, as before.
+- **Advanced records:** a checkpoint re-storing an operation that is already stored `completed` or `stuck` leaves it as it is, and leaves any deferred completion naming it for the repair.
 - **Unchanged:** the same events complete the same operations. Arrival stays separate from execution.
 
 **Existing records:**
 1. Stop the server and back up the database (Badger allows one process).
 2. Run `bridge-indexer repair orphaned-deferred-completions`. This is a dry run and read-only. It lists every stored deferred completion:
    - `completed`: the operation it names is stored `pending` or `stuck`. The race left it.
+   - `superseded`: another deferred completion of the same operation is applied instead, the one the source checkpoint prefers (exact pair, then by destination token, then unscoped); kept.
    - `awaiting_source`: no operation is stored yet; it is kept.
    - `already_completed`: kept.
+   - `ambiguous`: kept, never guessed.
 
-   A token record names its exact pair, or else matches the pair with its destination token, as the source checkpoint does.
+   Token matching is strict. A record names its exact pair, or else matches the single stored pair of the nonce with its destination token. A record never completes a pair with another destination token, and several matching pairs give `ambiguous`. Each record shows the matched operation's status and pair.
 3. Run `bridge-indexer repair orphaned-deferred-completions --apply`. It completes each `completed` operation from its deferred completion (transaction, block, time and destination state), as the source checkpoint would have, and removes the deferred record, in one transaction. Lifecycle evidence and result-message indexes are not written, and a second run completes nothing.
 4. Restart the server.
 
