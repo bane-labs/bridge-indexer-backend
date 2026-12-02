@@ -37,14 +37,16 @@ func (s *Store) SaveNeoXCheckpoint(state *types.IndexerState, ops []*types.Bridg
 		get := txnGetter(txn)
 		writeOps := []WriteOp{{Key: indexerStateKey(state.Chain), Value: state}}
 		for _, op := range ops {
+			// A stored completed or stuck record is kept as it is, and so is
+			// any deferred completion naming it (for the repair).
+			if op.Status == types.StatusPending && operationAdvanced(get, operationKeyForOp(op)) {
+				continue
+			}
 			normalized, err := reconcileDeferredCompletionWith(get, op, &writeOps)
 			if err != nil {
 				return err
 			}
 			claimTokenDeferredKeys(normalized, &writeOps)
-			if normalized.Status == types.StatusPending && operationAdvanced(get, operationKeyForOp(normalized)) {
-				continue
-			}
 			writeOps = append(writeOps, WriteOp{Key: operationKeyForOp(normalized), Value: normalized},
 				WriteOp{Key: statusIndexKeyForOp(normalized.Status, normalized), Value: []byte{}})
 		}
