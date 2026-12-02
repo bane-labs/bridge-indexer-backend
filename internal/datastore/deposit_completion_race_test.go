@@ -272,3 +272,29 @@ func TestNeoXCheckpointCompletionRacingMarkStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The Neo X-side phantom guard: an N3 completion of a Neo X token withdrawal
+// by destination token (the live N3 processor's standalone completion)
+// racing the Neo X checkpoint that stores the withdrawal.
+func TestTokenWithdrawalCompletionRacingNeoXSource(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, NewBridgeStateStore(s))
+	tok, dst := "0xaa", "0xbb"
+	op := &types.BridgeOperation{BridgeType: types.BridgeTypeToken, Direction: types.DirectionWithdrawal, Nonce: 15, SourceChain: "neo_x", DestinationChain: "neo_n3",
+		SourceBlockHeight: 65, SourceTxHash: "0xneoxsrc15", TokenContract: &tok, DestTokenContract: &dst, Timestamp: neoxCompletedAt.Add(-time.Hour), Status: types.StatusPending}
+	onCompletionRead(t, func() {
+		if err := s.SaveNeoXLifecycleCheckpoint(&types.IndexerState{Chain: "neo_x", LastBlockHeight: 100}, []*types.BridgeOperation{op}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.UpdateTokenOperationCompletionByDestToken(types.DirectionWithdrawal, 15, dst, 915, "0xn3dist15", neoxCompletedAt); err != nil {
+		t.Fatal(err)
+	}
+	got := deposit(t, os, op)
+	if got.Status != types.StatusCompleted || got.DestTxHash == nil || *got.DestTxHash != "0xn3dist15" {
+		t.Fatalf("withdrawal left %s: %+v", got.Status, got)
+	}
+	if err := statusIndexOnly(t, s, got); err != nil {
+		t.Fatal(err)
+	}
+}
