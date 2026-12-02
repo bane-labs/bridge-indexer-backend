@@ -15,6 +15,32 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/bridges/config": {
+            "get": {
+                "description": "Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state\ntheir configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests\nnever call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays\nthe pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after\na failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,\nkind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X\nvalues of one refresh are read at one block; N3 values at the stated height or later; the two chains are\nnever read atomically together. execution_window is the current setting: each message's recorded deadline\nstays authoritative. Always 200 once the server runs; before the first refresh every read is pending.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "bridges"
+                ],
+                "summary": "Bridge contract configuration and contract-read state",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfig"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Returns the latest scheduled health evaluation (HEALTH_CHECK_INTERVAL_SECONDS): verdict, issues,\nchain RPC and indexing state, pause state and operation counts per bridge, and the directional\nsync rollup. Requests never trigger chain RPC. Always 200 with a valid body, including unhealthy,\npaused and unknown verdicts; before the first evaluation overallStatus is unknown and checkedAt null.\nDeprecated pre-v1 fields (status, updated_at, and bridge_type, status, deposits_paused, withdrawals_paused\nand averages in each bridges entry) are still returned for existing consumers.",
@@ -825,6 +851,23 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.Amount": {
+            "type": "object",
+            "properties": {
+                "asset": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.AssetRef"
+                },
+                "decimals": {
+                    "description": "Decimals of the asset; null when its metadata is unknown.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "raw": {
+                    "description": "Exact base-10 integer as the contract stores it; never rounded.",
+                    "type": "string"
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat": {
             "type": "object",
             "required": [
@@ -840,6 +883,74 @@ const docTemplate = `{
                     "description": "Configured fractional digits to display: exactly this many (padded with\nzeros, trailing zeros kept, no decimal point when 0), rounded half up.\nAbsent: not configured; show the exact value without rounding, trailing\nfractional zeros and a bare decimal point trimmed.",
                     "type": "integer",
                     "minimum": 0
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.AssetRef": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "type": "string",
+                    "enum": [
+                        "neo_n3",
+                        "neo_x"
+                    ]
+                },
+                "contract": {
+                    "description": "N3 script hash in display order (0x…) or Neo X checksummed address;\nnull only for native_coin.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "kind": {
+                    "description": "native_coin: Neo X's native GAS, which has no contract.",
+                    "type": "string",
+                    "enum": [
+                        "nep17",
+                        "erc20",
+                        "native_coin"
+                    ]
+                },
+                "symbol": {
+                    "description": "Display only; null when unknown.",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfig": {
+            "type": "object",
+            "properties": {
+                "api_version": {
+                    "type": "string",
+                    "enum": [
+                        "v1"
+                    ]
+                },
+                "chains": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfigChains"
+                },
+                "message": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageBridgeConfigs"
+                },
+                "native": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeBridgeConfigs"
+                },
+                "refresh_interval_seconds": {
+                    "type": "integer"
+                },
+                "token": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenBridgeConfigs"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfigChains": {
+            "type": "object",
+            "properties": {
+                "neo_n3": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh"
+                },
+                "neo_x": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh"
                 }
             }
         },
@@ -967,6 +1078,92 @@ const docTemplate = `{
                 "tipHeight": {
                     "type": "integer",
                     "x-nullable": true
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "description": "Chain position of the latest attempt; null when unknown.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "last_attempt_at": {
+                    "description": "Start of the latest refresh attempt; null before the first.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_complete_success_at": {
+                    "description": "Last refresh in which every section of this chain was read; null\nbefore the first.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead": {
+            "type": "object",
+            "properties": {
+                "as_of": {
+                    "description": "Chain position of the values shown; null when there are none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "error": {
+                    "description": "Why the latest attempt failed; never RPC text. Absent when fresh or\npending. discovery_incomplete: registries only, see discovery_error.",
+                    "type": "string",
+                    "enum": [
+                        "rpc_error",
+                        "reverted",
+                        "fault",
+                        "decode_error",
+                        "height_unavailable",
+                        "discovery_incomplete"
+                    ]
+                },
+                "last_attempt_at": {
+                    "description": "Latest refresh attempt of this section; null when pending.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_success_at": {
+                    "description": "When the values shown were read; null when there are none.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "description": "fresh: read in this chain's latest refresh. stale: the latest refresh\nfailed for this section; the values are the last good ones.\nunavailable: never read successfully; no values. pending: no refresh\nhas run yet.",
+                    "type": "string",
+                    "enum": [
+                        "fresh",
+                        "stale",
+                        "unavailable",
+                        "pending"
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState": {
+            "type": "object",
+            "properties": {
+                "nonce": {
+                    "type": "integer"
+                },
+                "root": {
+                    "description": "32-byte root, 0x-prefixed hex, bytes as stored.",
+                    "type": "string"
                 }
             }
         },
@@ -1169,6 +1366,22 @@ const docTemplate = `{
                 "DirectionalSyncStatusUnknown"
             ]
         },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.ExecutionWindow": {
+            "type": "object",
+            "properties": {
+                "unit": {
+                    "type": "string",
+                    "enum": [
+                        "milliseconds",
+                        "seconds"
+                    ]
+                },
+                "value": {
+                    "description": "Exact integer.",
+                    "type": "string"
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.HealthIssue": {
             "type": "object",
             "properties": {
@@ -1244,6 +1457,341 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageBridgeConfigs": {
+            "type": "object",
+            "properties": {
+                "neo_n3": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3Section"
+                },
+                "neo_x": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXSection"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig": {
+            "type": "object",
+            "properties": {
+                "execution_manager": {
+                    "description": "N3 script hash or Neo X address.",
+                    "type": "string"
+                },
+                "execution_window": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ExecutionWindow"
+                },
+                "max_message_size_bytes": {
+                    "type": "integer"
+                },
+                "max_messages_per_batch": {
+                    "description": "Messages per relayed batch arriving on this chain.",
+                    "type": "integer"
+                },
+                "sending_fee": {
+                    "description": "Fee per message sent from this chain: N3 GAS, or native GAS on Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3Section": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3State"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3State": {
+            "type": "object",
+            "properties": {
+                "evm_to_neo_state": {
+                    "description": "Incoming: messages relayed from Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "neo_to_evm_state": {
+                    "description": "Outgoing: messages sent from N3.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXSection": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXState"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXState": {
+            "type": "object",
+            "properties": {
+                "evm_to_neo_state": {
+                    "description": "Outgoing: messages sent from Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "executing_paused": {
+                    "type": "boolean"
+                },
+                "neo_to_evm_state": {
+                    "description": "Incoming: messages relayed from N3.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "sending_paused": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeBridgeConfigs": {
+            "type": "object",
+            "properties": {
+                "neo_n3": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Section"
+                },
+                "neo_x": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXSection"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Config": {
+            "type": "object",
+            "properties": {
+                "decimal_scaling_exponent": {
+                    "description": "decimalScalingFactor: a base-10 exponent, not a multiplier. An amount\non this chain is the shared event amount × 10^exponent.",
+                    "type": "integer"
+                },
+                "deposit_fee": {
+                    "description": "Fee per N3 → Neo X deposit, paid in N3 GAS.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "max_deposit": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                },
+                "max_total_deposited": {
+                    "description": "Cap on contract_state.total_deposited.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "max_withdrawals_per_batch": {
+                    "description": "Withdrawals per relayed batch arriving on N3.",
+                    "type": "integer"
+                },
+                "min_deposit": {
+                    "description": "Per-deposit limits in native_token units, before scaling.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "native_token": {
+                    "description": "N3 token bridged as native (script hash).",
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Section": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Config"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3State"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3State": {
+            "type": "object",
+            "properties": {
+                "deposit_state": {
+                    "description": "Outgoing: deposits requested on N3.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "total_deposited": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                },
+                "withdrawal_state": {
+                    "description": "Incoming: withdrawals relayed from Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXConfig": {
+            "type": "object",
+            "properties": {
+                "decimal_scaling_exponent": {
+                    "description": "decimalScalingFactor: a base-10 exponent, not a multiplier.",
+                    "type": "integer"
+                },
+                "max_deposits_per_batch": {
+                    "description": "Deposits per relayed batch arriving on Neo X.",
+                    "type": "integer"
+                },
+                "max_withdrawal": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                },
+                "min_withdrawal": {
+                    "description": "Per-withdrawal limits in native GAS, before scaling; a withdrawal must\nalso be a multiple of 10^decimal_scaling_exponent.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "withdrawal_fee": {
+                    "description": "Fee per Neo X → N3 withdrawal, in native GAS.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXSection": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXConfig"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState": {
+            "type": "object",
+            "properties": {
+                "deposit_state": {
+                    "description": "Incoming: deposits relayed from N3.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "withdrawal_state": {
+                    "description": "Outgoing: withdrawals requested on Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
                 }
             }
         },
@@ -1360,6 +1908,28 @@ const docTemplate = `{
                 "OperationalUnknown"
             ]
         },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "type": "string",
+                    "enum": [
+                        "neo_n3",
+                        "neo_x"
+                    ]
+                },
+                "height": {
+                    "type": "integer"
+                },
+                "height_kind": {
+                    "type": "string",
+                    "enum": [
+                        "block",
+                        "at_least"
+                    ]
+                }
+            }
+        },
         "github_com_bane-labs_bridge-indexer-backend_internal_types.RelayCounts": {
             "type": "object",
             "properties": {
@@ -1455,6 +2025,287 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncOffender"
+                    }
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenBridgeConfigs": {
+            "type": "object",
+            "properties": {
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenPair"
+                    }
+                },
+                "registries": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistries"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata": {
+            "type": "object",
+            "properties": {
+                "decimals": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "read_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "symbol": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Config": {
+            "type": "object",
+            "properties": {
+                "counterpart_token": {
+                    "description": "The Neo X token as this contract names it.",
+                    "type": "string"
+                },
+                "decimal_scaling_exponent": {
+                    "description": "decimalScalingFactor: a base-10 exponent, not a multiplier.",
+                    "type": "integer"
+                },
+                "deposit_fee": {
+                    "description": "Fee per deposit, paid in N3 GAS (never the token).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "max_deposit": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                },
+                "max_withdrawals_per_batch": {
+                    "type": "integer"
+                },
+                "min_deposit": {
+                    "description": "Per-deposit limits in this token, before scaling.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Side": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Config"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3State"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata"
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3State": {
+            "type": "object",
+            "properties": {
+                "deposit_state": {
+                    "description": "Outgoing: deposits requested on N3.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                },
+                "paused": {
+                    "type": "boolean"
+                },
+                "withdrawal_state": {
+                    "description": "Incoming: withdrawals relayed from Neo X.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXConfig": {
+            "type": "object",
+            "properties": {
+                "counterpart_token": {
+                    "description": "The N3 token as this contract names it.",
+                    "type": "string"
+                },
+                "decimal_scaling_exponent": {
+                    "description": "decimalScalingFactor: a base-10 exponent, not a multiplier.",
+                    "type": "integer"
+                },
+                "max_deposits_per_batch": {
+                    "type": "integer"
+                },
+                "max_withdrawal": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                },
+                "min_withdrawal": {
+                    "description": "Per-withdrawal limits in this token, before scaling.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                },
+                "withdrawal_fee": {
+                    "description": "Fee per withdrawal, paid in native GAS (never the token).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount"
+                        }
+                    ]
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXSide": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXConfig"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "contract_state": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata"
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenPair": {
+            "type": "object",
+            "properties": {
+                "consistency": {
+                    "description": "consistent: both sides fresh and naming each other. mismatch: both\nfresh, one names a different counterpart. one_sided: one side fresh,\nand the other chain's fresh complete registry lacks its counterpart.\nunknown: anything else (a stale or unavailable side, an incomplete\nregistry). Stale and fresh values never confirm a pair.",
+                    "type": "string",
+                    "enum": [
+                        "consistent",
+                        "mismatch",
+                        "one_sided",
+                        "unknown"
+                    ]
+                },
+                "consistency_reason": {
+                    "type": "string"
+                },
+                "neo_n3": {
+                    "description": "Null when that chain does not register this side (or is not known to).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Side"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "neo_n3_token": {
+                    "description": "The exact pair: N3 script hash and Neo X address. Null when not known:\nthe side naming it has never been read.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "neo_x": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXSide"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "neo_x_token": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistries": {
+            "type": "object",
+            "properties": {
+                "neo_n3": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry"
+                },
+                "neo_x": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry"
+                }
+            }
+        },
+        "github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry": {
+            "type": "object",
+            "properties": {
+                "bound": {
+                    "description": "At most this many tokens are enumerated.",
+                    "type": "integer"
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "discovery": {
+                    "description": "Latest discovery. complete: the verified end was reached (N3: the\nwhole list in one call; Neo X: a revert with empty data at the next\nindex), and tokens is that list. incomplete: see discovery_error; the\nread is then stale or unavailable and tokens is the last complete list.\nAbsent while pending.",
+                    "type": "string",
+                    "enum": [
+                        "complete",
+                        "incomplete"
+                    ]
+                },
+                "discovery_error": {
+                    "description": "Why discovery is incomplete. An RPC failure or unexpected revert is\nnever taken as the end of the registry.",
+                    "type": "string",
+                    "enum": [
+                        "rpc_error",
+                        "reverted_unexpected",
+                        "decode_error",
+                        "bound_reached"
+                    ]
+                },
+                "read": {
+                    "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead"
+                },
+                "tokens": {
+                    "description": "Registered tokens of the values shown (N3 script hashes or Neo X\naddresses).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 }
             }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/alerter"
 	"github.com/bane-labs/bridge-indexer-backend/internal/api"
+	"github.com/bane-labs/bridge-indexer-backend/internal/bridgeconfig"
 	"github.com/bane-labs/bridge-indexer-backend/internal/config"
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/indexer"
@@ -43,10 +45,12 @@ type appRuntime struct {
 	neoxIndexer *indexer.NeoXIndexer
 	monitor     *monitor.Monitor
 	operational *monitor.OperationalHealthMonitor
-	server      *http.Server
-	blockCache  *blockcache.Cache
-	verify      *n3VerifyWorker
-	deadlines   *indexer.ExecutionDeadlineReader
+	// bridgeConfig serves GET /bridges/config.
+	bridgeConfig *bridgeconfig.Collector
+	server       *http.Server
+	blockCache   *blockcache.Cache
+	verify       *n3VerifyWorker
+	deadlines    *indexer.ExecutionDeadlineReader
 }
 
 func loadConfig(v *viper.Viper, logger *slog.Logger) (*config.Config, error) {
@@ -235,7 +239,16 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	stuckDetector.SetIndexedToTip(operational.IndexedToTip)
 	stuckDetector.SetPaused(operational.OperationPaused)
 
-	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, logger)
+	bridgeConfig := bridgeconfig.New(bridgeconfig.Chains{
+		N3Invoke: n3Client.InvokeFunction, N3Count: n3Client.GetBlockCount,
+		NeoXCall: func(ctx context.Context, to common.Address, data []byte, block *big.Int) ([]byte, error) {
+			return neoxClient.CallContractAt(ctx, ethereum.CallMsg{To: &to, Data: data}, block)
+		},
+		NeoXBlock: neoxClient.BlockNumber, N3Bridge: n3Bridge, N3Message: n3Message,
+		NeoXBridge: common.HexToAddress(cfg.NeoXTokenBridge), NeoXMessage: common.HexToAddress(cfg.NeoXMessageBridge),
+	}, logger)
+
+	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, bridgeConfig, logger)
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
 		Handler:           e,
@@ -250,18 +263,19 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		NeoXContract: common.HexToAddress(cfg.NeoXMessageBridge), Limit: executionDeadlineReadsPerRun,
 		RetryAfter: time.Hour, Logger: logger, Now: time.Now}
 	return &appRuntime{
-		store:       store,
-		opStore:     opStore,
-		n3Client:    n3Client,
-		neoxClient:  neoxClient,
-		n3Indexer:   n3Indexer,
-		neoxIndexer: neoxIndexer,
-		monitor:     mon,
-		operational: operational,
-		server:      server,
-		blockCache:  bc,
-		verify:      verify,
-		deadlines:   deadlines,
+		store:        store,
+		opStore:      opStore,
+		n3Client:     n3Client,
+		neoxClient:   neoxClient,
+		n3Indexer:    n3Indexer,
+		neoxIndexer:  neoxIndexer,
+		monitor:      mon,
+		operational:  operational,
+		bridgeConfig: bridgeConfig,
+		server:       server,
+		blockCache:   bc,
+		verify:       verify,
+		deadlines:    deadlines,
 	}, nil
 }
 
@@ -316,6 +330,7 @@ func newHTTPAPI(
 	opStore *datastore.OperationStore,
 	healthAgg *monitor.HealthAggregator,
 	operational *monitor.OperationalHealthMonitor,
+	bridgeConfig *bridgeconfig.Collector,
 	logger *slog.Logger,
 ) *echo.Echo {
 	e := echo.New()
@@ -338,6 +353,7 @@ func newHTTPAPI(
 	symbolResolver := tokensymbol.New(cfg.N3RPCEndpoints, cfg.NeoXRPCEndpoints)
 	handler := api.NewHandler(store, opStore, healthAgg, syncComputer, symbolResolver)
 	handler.SetOperationalHealth(operational)
+	handler.SetBridgeConfig(bridgeConfig)
 	api.RegisterRoutes(e, handler)
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 	logger.Info("API routes registered")
@@ -432,6 +448,10 @@ func startBackgroundWorkers(ctx context.Context, cfg *config.Config, rt *appRunt
 	go func() {
 		logger.Info("Starting operational health checks", "interval", cfg.HealthCheckInterval)
 		rt.operational.Run(ctx)
+	}()
+	go func() {
+		logger.Info("Starting bridge configuration refresh", "interval", bridgeconfig.RefreshInterval)
+		rt.bridgeConfig.Run(ctx)
 	}()
 	go func() {
 		logger.Info("Starting monitor")

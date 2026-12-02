@@ -210,6 +210,12 @@ func (c *Client) CallContract(ctx context.Context, msg ethereum.CallMsg) ([]byte
 	return c.eth.CallContract(ctx, msg, nil)
 }
 
+// CallContractAt is CallContract at the given block, so that several calls
+// read one state.
+func (c *Client) CallContractAt(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error) {
+	return c.eth.CallContract(ctx, msg, block)
+}
+
 func (c *Client) StorageAt(ctx context.Context, address common.Address, slot common.Hash, height *big.Int) ([]byte, error) {
 	return retryEVM(c, ctx, func() ([]byte, error) { return c.eth.StorageAt(ctx, address, slot, height) })
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/bane-labs/bridge-indexer-backend/internal/bridgeconfig"
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/monitor"
 	"github.com/bane-labs/bridge-indexer-backend/internal/tokensymbol"
@@ -41,11 +42,16 @@ type Handler struct {
 	symbols *tokensymbol.Resolver
 	// operational serves GET /health; nil until set (startup snapshot).
 	operational *monitor.OperationalHealthMonitor
-	now         func() time.Time // request clock; tests replace it
+	// bridgeConfig serves GET /bridges/config; nil until set.
+	bridgeConfig *bridgeconfig.Collector
+	now          func() time.Time // request clock; tests replace it
 }
 
 // SetOperationalHealth sets the scheduled evaluator GET /health serves.
 func (h *Handler) SetOperationalHealth(m *monitor.OperationalHealthMonitor) { h.operational = m }
+
+// SetBridgeConfig sets the scheduled collector GET /bridges/config serves.
+func (h *Handler) SetBridgeConfig(c *bridgeconfig.Collector) { h.bridgeConfig = c }
 
 func NewHandler(
 	store *datastore.Store,
@@ -71,6 +77,7 @@ func RegisterRoutes(e *echo.Echo, h *Handler) {
 	e.GET("/operations/:nonce", h.GetOperationByNonce)
 	e.GET("/sync/instances", h.GetSyncInstances)
 	e.GET("/recovery/verification", h.GetRecoveryVerification)
+	e.GET("/bridges/config", h.GetBridgeConfig)
 }
 
 // GetHealth godoc
@@ -365,4 +372,27 @@ func (h *Handler) GetRecoveryVerification(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: err.Error()})
 	}
 	return c.JSON(http.StatusOK, out)
+}
+
+// GetBridgeConfig godoc
+// @Summary      Bridge contract configuration and contract-read state
+// @Description  Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state
+// @Description  their configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests
+// @Description  never call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays
+// @Description  the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after
+// @Description  a failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,
+// @Description  kind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X
+// @Description  values of one refresh are read at one block; N3 values at the stated height or later; the two chains are
+// @Description  never read atomically together. execution_window is the current setting: each message's recorded deadline
+// @Description  stays authoritative. Always 200 once the server runs; before the first refresh every read is pending.
+// @Tags         bridges
+// @Produce      json
+// @Success      200  {object}  types.BridgeConfig
+// @Failure      503  {object}  ErrorResponse
+// @Router       /bridges/config [get]
+func (h *Handler) GetBridgeConfig(c echo.Context) error {
+	if h.bridgeConfig == nil {
+		return c.JSON(http.StatusServiceUnavailable, ErrorResponse{Error: "bridge configuration collector not configured"})
+	}
+	return c.JSON(http.StatusOK, h.bridgeConfig.Snapshot())
 }
