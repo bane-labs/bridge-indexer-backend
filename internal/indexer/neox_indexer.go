@@ -51,6 +51,9 @@ type NeoXIndexer struct {
 	deferClaims bool
 	// headerFetchConcurrency bounds parallel header fetches (0: 10).
 	headerFetchConcurrency int
+	// completions, when the processor records its legacy completions
+	// (CheckpointCompletions), are applied in the range's checkpoint.
+	completions *CheckpointCompletions
 	// chainID is learned once from the node; the mainnet version rules
 	// apply only when it is mainnet's.
 	chainMu sync.Mutex
@@ -93,7 +96,12 @@ func NewNeoXIndexer(
 	if concurrency <= 0 {
 		concurrency = 1
 	}
+	var completions *CheckpointCompletions
+	if processor != nil {
+		completions, _ = processor.storer.(*CheckpointCompletions)
+	}
 	return &NeoXIndexer{
+		completions:      completions,
 		client:           client,
 		store:            store,
 		opStore:          opStore,
@@ -200,7 +208,14 @@ func (idx *NeoXIndexer) runSerial(ctx context.Context, startHeight uint64) error
 
 // processBlockRange processes a single range (serial path). Writes to store directly.
 func (idx *NeoXIndexer) processBlockRange(ctx context.Context, from, to uint64) error {
+	var completions []datastore.DestinationCompletion
+	if idx.completions != nil {
+		idx.completions.take() // a failed earlier attempt's completions are decoded again
+	}
 	state, ops, observations, gaps, err := idx.processBlockRangeWithResult(ctx, from, to)
+	if idx.completions != nil {
+		completions = idx.completions.take()
+	}
 	if err != nil {
 		return err
 	}
@@ -209,7 +224,7 @@ func (idx *NeoXIndexer) processBlockRange(ctx context.Context, from, to uint64) 
 	if err != nil {
 		return fmt.Errorf("build bridge state write ops: %w", err)
 	}
-	if err := idx.store.SaveNeoXLifecycleCheckpoint(state, ops, extraOps, observations, gaps...); err != nil {
+	if err := idx.store.SaveNeoXCheckpoint(state, ops, extraOps, observations, completions, gaps...); err != nil {
 		return fmt.Errorf("save Neo X checkpoint: %w", err)
 	}
 

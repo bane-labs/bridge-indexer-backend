@@ -19,6 +19,14 @@ func indexerStateKey(chain string) string {
 // Claim trace gaps are committed with it, so advancing past a block without
 // traces never loses the fact that its indirect claim coverage is missing.
 func (s *Store) SaveNeoXLifecycleCheckpoint(state *types.IndexerState, ops []*types.BridgeOperation, extra []WriteOp, observations []LifecycleObservation, gaps ...NeoXClaimTraceGap) error {
+	return s.SaveNeoXCheckpoint(state, ops, extra, observations, nil, gaps...)
+}
+
+// SaveNeoXCheckpoint is SaveNeoXLifecycleCheckpoint that also applies the
+// range's destination completions of N3 source operations (the Neo X event
+// processor's legacy completions) in the same transaction, so they commit
+// with the checkpoint and conflict with a concurrent N3 checkpoint.
+func (s *Store) SaveNeoXCheckpoint(state *types.IndexerState, ops []*types.BridgeOperation, extra []WriteOp, observations []LifecycleObservation, completions []DestinationCompletion, gaps ...NeoXClaimTraceGap) error {
 	if state.Chain != "neo_x" {
 		return fmt.Errorf("unexpected lifecycle checkpoint chain %q", state.Chain)
 	}
@@ -41,6 +49,11 @@ func (s *Store) SaveNeoXLifecycleCheckpoint(state *types.IndexerState, ops []*ty
 				WriteOp{Key: statusIndexKeyForOp(normalized.Status, normalized), Value: []byte{}})
 		}
 		writeOps = append(writeOps, extra...)
+		for _, c := range completions {
+			if err := applyCompletion(txn, c, true); err != nil {
+				return err
+			}
+		}
 		if checkpointReadHook != nil {
 			checkpointReadHook(state.Chain)
 		}

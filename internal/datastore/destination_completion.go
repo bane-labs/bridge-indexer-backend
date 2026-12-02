@@ -36,7 +36,7 @@ func (os *OperationStore) ApplyDestinationCompletions(completions []DestinationC
 	}
 	return retryLifecycleWrite(os.store.db, func(txn *badger.Txn) error {
 		for _, c := range completions {
-			if err := os.applyCompletion(txn, c); err != nil {
+			if err := applyCompletion(txn, c, os.bridgeStateStore != nil); err != nil {
 				return err
 			}
 		}
@@ -49,7 +49,8 @@ func (os *OperationStore) ApplyDestinationCompletions(completions []DestinationC
 // txn, so a concurrent commit to the operation, its deferred completion or
 // its status conflicts txn and the retry decides again: a source checkpoint
 // storing the operation meanwhile, or the stuck detector marking it.
-func (os *OperationStore) applyCompletion(txn *badger.Txn, c DestinationCompletion) error {
+// raiseStates also raises the directional destination state.
+func applyCompletion(txn *badger.Txn, c DestinationCompletion, raiseStates bool) error {
 	var op *types.BridgeOperation
 	var err error
 	if c.BridgeType == types.BridgeTypeToken {
@@ -71,7 +72,7 @@ func (os *OperationStore) applyCompletion(txn *badger.Txn, c DestinationCompleti
 			return err
 		}
 		// Keep the destination-side state visible before the source arrives.
-		if os.bridgeStateStore == nil {
+		if !raiseStates {
 			return nil
 		}
 		if c.BridgeType != types.BridgeTypeToken {
@@ -96,7 +97,7 @@ func (os *OperationStore) applyCompletion(txn *badger.Txn, c DestinationCompleti
 	if err := n3Set(txn, statusIndexKeyForOp(types.StatusCompleted, op), []byte{}); err != nil {
 		return err
 	}
-	if os.bridgeStateStore == nil {
+	if !raiseStates {
 		return nil
 	}
 	instance := InstanceIDFromOperation(op)

@@ -150,3 +150,125 @@ func TestNeoXDepositCompletionRacingMarkStuck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func neoxCompletion(op *types.BridgeOperation) DestinationCompletion {
+	c := DestinationCompletion{BridgeType: op.BridgeType, Direction: types.DirectionDeposit, Nonce: op.Nonce, DestBlock: 700 + op.Nonce,
+		DestTxHash: fmt.Sprintf("0xneoxdest%d", op.Nonce), CompletedAt: neoxCompletedAt}
+	if op.BridgeType == types.BridgeTypeToken {
+		c.DestToken = *op.DestTokenContract
+	}
+	return c
+}
+
+func neoxCheckpoint(t *testing.T, s *Store, height uint64, completions ...DestinationCompletion) {
+	t.Helper()
+	if err := s.SaveNeoXCheckpoint(&types.IndexerState{Chain: "neo_x", LastBlockHeight: height}, nil, nil, nil, completions); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The live path: the Neo X checkpoint applies the range's completions in its
+// transaction. The N3 checkpoint storing the deposit between the Neo X
+// checkpoint's reads and its commit conflicts it, and the retry completes
+// the deposit (for a token pair too, whose lookup is a prefix scan).
+func TestNeoXCheckpointCompletionRacingN3Source(t *testing.T) {
+	for _, op := range []*types.BridgeOperation{
+		n3Deposit(types.BridgeTypeNative, 5),
+		n3Deposit(types.BridgeTypeToken, 6, "0xaa", "0xbb"),
+		n3Deposit(types.BridgeTypeMessage, 7),
+	} {
+		t.Run(string(op.BridgeType), func(t *testing.T) {
+			s := newTestStore(t)
+			os := NewOperationStore(s, NewBridgeStateStore(s))
+			attempts := interleave(t, "neo_x", func() {
+				if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 900}, []*types.BridgeOperation{op}, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			})
+			neoxCheckpoint(t, s, 800, neoxCompletion(op))
+			got := deposit(t, os, op)
+			if *attempts != 2 || !completedByNeoX(got) {
+				t.Fatalf("attempts %d, deposit %+v", *attempts, got)
+			}
+			if err := statusIndexOnly(t, s, got); err != nil {
+				t.Fatal(err)
+			}
+			state, err := NewBridgeStateStore(s).GetBridgeState(InstanceIDFromOperation(op))
+			if err != nil || state.DestState == nil || state.DestState.Nonce != op.Nonce || state.DestState.TxHash != fmt.Sprintf("0xneoxdest%d", op.Nonce) {
+				t.Fatalf("destination state: %+v %v", state, err)
+			}
+		})
+	}
+}
+
+// Either order, sequentially, and retried checkpoints: destination first
+// defers (by destination token for a token pair) and the stored deposit
+// takes it up; source first completes at once. A token completion completes
+// exactly the pair with its destination token.
+func TestNeoXCheckpointCompletionOrders(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, NewBridgeStateStore(s))
+	native := n3Deposit(types.BridgeTypeNative, 11)
+	pair := n3Deposit(types.BridgeTypeToken, 12, "0xaa", "0xbb")
+	other := n3Deposit(types.BridgeTypeToken, 12, "0xaa", "0xcc")
+	// Destination first, checkpoint retried.
+	for i := 0; i < 2; i++ {
+		neoxCheckpoint(t, s, 800+uint64(i), neoxCompletion(native), neoxCompletion(pair))
+	}
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 900}, []*types.BridgeOperation{native, pair, other}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []*types.BridgeOperation{native, pair} {
+		if got := deposit(t, os, op); !completedByNeoX(got) {
+			t.Fatalf("destination first: %+v", got)
+		}
+	}
+	if got := deposit(t, os, other); got.Status != types.StatusPending {
+		t.Fatalf("other pair completed: %+v", got)
+	}
+	// Source first.
+	late := n3Deposit(types.BridgeTypeMessage, 13)
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 901}, []*types.BridgeOperation{late}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		neoxCheckpoint(t, s, 810+uint64(i), neoxCompletion(late))
+	}
+	got := deposit(t, os, late)
+	if !completedByNeoX(got) {
+		t.Fatalf("source first: %+v", got)
+	}
+	for _, op := range []*types.BridgeOperation{native, pair, other, late} {
+		if err := statusIndexOnly(t, s, deposit(t, os, op)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 0
+	if err := s.ScanPrefix("deferred_completion:", func(string, []byte) error { n++; return nil }); err != nil || n != 0 {
+		t.Fatalf("deferred completions left: %d %v", n, err)
+	}
+}
+
+// The stuck detector marking the deposit between the Neo X checkpoint's
+// reads and its commit: the completion still wins, with consistent indexes.
+func TestNeoXCheckpointCompletionRacingMarkStuck(t *testing.T) {
+	s := newTestStore(t)
+	os := NewOperationStore(s, NewBridgeStateStore(s))
+	op := n3Deposit(types.BridgeTypeToken, 9, "0xaa", "0xbb")
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 900}, []*types.BridgeOperation{op}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	interleave(t, "neo_x", func() {
+		if marked, err := os.MarkStuck(types.BridgeTypeToken, types.DirectionDeposit, 9); err != nil || !marked {
+			t.Fatalf("mark stuck: %t %v", marked, err)
+		}
+	})
+	neoxCheckpoint(t, s, 800, neoxCompletion(op))
+	got := deposit(t, os, op)
+	if !completedByNeoX(got) {
+		t.Fatalf("deposit: %+v", got)
+	}
+	if err := statusIndexOnly(t, s, got); err != nil {
+		t.Fatal(err)
+	}
+}
