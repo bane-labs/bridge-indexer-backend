@@ -37,8 +37,10 @@ var n3GAS = util.Uint160{0xcf, 0x76, 0xe2, 0x8b, 0xd0, 0x06, 0x2c, 0x4a, 0x47, 0
 
 // Chains are the read-only calls the collector makes and the contracts it reads.
 type Chains struct {
-	N3Invoke    func(ctx context.Context, contract util.Uint160, method string, params []smartcontract.Parameter) (*result.Invoke, error)
-	N3Count     func(ctx context.Context) (uint32, error) // getblockcount
+	N3Invoke func(ctx context.Context, contract util.Uint160, method string, params []smartcontract.Parameter) (*result.Invoke, error)
+	// N3Count is a block count no N3 invocation made after it can be
+	// below: the lowest of the pooled endpoints (n3.Client.MinBlockCount).
+	N3Count     func(ctx context.Context) (uint32, error)
 	NeoXCall    func(ctx context.Context, to common.Address, data []byte, block *big.Int) ([]byte, error)
 	NeoXBlock   func(ctx context.Context) (uint64, error)
 	N3Bridge    util.Uint160
@@ -56,9 +58,10 @@ type metadata struct {
 // Collector refreshes the snapshot. Refresh runs from one goroutine at a
 // time; Snapshot is safe from any.
 type Collector struct {
-	chains Chains
-	logger *slog.Logger
-	now    func() time.Time
+	chains  Chains
+	logger  *slog.Logger
+	now     func() time.Time
+	timeout time.Duration // per chain and refresh
 
 	// Last good values with their read provenance; Refresh only.
 	st        types.BridgeConfig
@@ -70,7 +73,7 @@ type Collector struct {
 
 // New returns a collector whose snapshot is pending until the first Refresh.
 func New(chains Chains, logger *slog.Logger) *Collector {
-	c := &Collector{chains: chains, logger: logger, now: time.Now,
+	c := &Collector{chains: chains, logger: logger, now: time.Now, timeout: attemptTimeout,
 		n3Sides: map[string]*types.TokenN3Side{}, neoXSides: map[string]*types.TokenNeoXSide{}, meta: map[string]*metadata{}}
 	pending := types.ConfigRead{Status: "pending"}
 	n3Bridge, n3Message := n3Display(chains.N3Bridge), n3Display(chains.N3Message)
@@ -91,22 +94,37 @@ func (c *Collector) Snapshot() *types.BridgeConfig { return c.snap.Load() }
 
 // Run refreshes at once and then every RefreshInterval until ctx ends.
 func (c *Collector) Run(ctx context.Context) {
+	tick := time.NewTicker(RefreshInterval)
+	defer tick.Stop()
 	for {
-		actx, cancel := context.WithTimeout(ctx, attemptTimeout)
-		c.Refresh(actx)
-		cancel()
+		c.safeRefresh(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(RefreshInterval):
+		case <-tick.C:
 		}
 	}
 }
 
-// Refresh reads both chains once and publishes the result.
+// safeRefresh keeps a collector failure from stopping the server; the
+// previous snapshot stays published.
+func (c *Collector) safeRefresh(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.logger.Error("Bridge configuration refresh failed", "panic", r)
+		}
+	}()
+	c.Refresh(ctx)
+}
+
+// Refresh reads both chains once, each within its own deadline so that
+// one chain's outage does not starve the other, and publishes the result.
 func (c *Collector) Refresh(ctx context.Context) {
-	c.refreshN3(ctx)
-	c.refreshNeoX(ctx)
+	for _, refresh := range []func(context.Context){c.refreshN3, c.refreshNeoX} {
+		cctx, cancel := context.WithTimeout(ctx, c.timeout)
+		refresh(cctx)
+		cancel()
+	}
 	c.publish()
 	s := c.snap.Load()
 	c.logger.Info("Bridge configuration refreshed",

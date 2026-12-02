@@ -46,7 +46,7 @@ func (c *Collector) n3Invoke(ctx context.Context, contract util.Uint160, method 
 }
 
 func n3Int(it stackitem.Item) (*big.Int, bool) {
-	if it.Type() != stackitem.IntegerT {
+	if it == nil || it.Type() != stackitem.IntegerT {
 		return nil, false
 	}
 	v, err := it.TryInteger()
@@ -55,11 +55,14 @@ func n3Int(it stackitem.Item) (*big.Int, bool) {
 
 func n3Uint(it stackitem.Item) (uint64, bool) {
 	v, ok := n3Int(it)
-	return v.Uint64(), ok && v.IsUint64()
+	if !ok || !v.IsUint64() {
+		return 0, false
+	}
+	return v.Uint64(), true
 }
 
 func n3Bytes(it stackitem.Item, n int) ([]byte, bool) {
-	if it.Type() != stackitem.ByteArrayT {
+	if it == nil || it.Type() != stackitem.ByteArrayT {
 		return nil, false
 	}
 	b, err := it.TryBytes()
@@ -79,6 +82,9 @@ func n3Display(h util.Uint160) string { return "0x" + h.StringLE() }
 
 // n3State decodes a [nonce, root] state.
 func n3State(it stackitem.Item) (types.ContractChainState, bool) {
+	if it == nil {
+		return types.ContractChainState{}, false
+	}
 	f, ok := n3.Fields(it, 2)
 	if !ok {
 		return types.ContractChainState{}, false
@@ -106,6 +112,10 @@ func (d *decoder) uint(it stackitem.Item) uint64 {
 }
 
 func (d *decoder) bool(it stackitem.Item) bool {
+	if it == nil {
+		d.check(false)
+		return false
+	}
 	v, ok := n3.Bool(it)
 	d.check(ok)
 	return v
@@ -123,11 +133,17 @@ func (d *decoder) hash(it stackitem.Item) string {
 	return v
 }
 
+// fields returns a struct's n fields; on failure n nil items, which every
+// decoder rejects, so a malformed result is never partly read.
 func (d *decoder) fields(it stackitem.Item, n int) []stackitem.Item {
+	if it == nil {
+		d.check(false)
+		return make([]stackitem.Item, n)
+	}
 	f, ok := n3.Fields(it, n)
 	d.check(ok)
 	if !ok {
-		return make([]stackitem.Item, n) // nil items fail every later decode
+		return make([]stackitem.Item, n)
 	}
 	return f
 }

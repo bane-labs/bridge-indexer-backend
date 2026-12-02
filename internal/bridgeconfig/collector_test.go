@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
@@ -347,6 +348,17 @@ func TestDecodeErrors(t *testing.T) {
 		"short root": func(top []stackitem.Item) {
 			top[2] = stackitem.NewArray([]stackitem.Item{stackitem.Make(1), stackitem.NewByteArray(make([]byte, 31))})
 		},
+		// Non-integer values where an integer is expected (#63 review: these
+		// once dereferenced nil).
+		"max withdrawals as bytes": func(top []stackitem.Item) {
+			cfg := append([]stackitem.Item{}, top[4].Value().([]stackitem.Item)...)
+			cfg[3] = stackitem.NewByteArray([]byte{100})
+			top[4] = stackitem.NewArray(cfg)
+		},
+		"nonce null": func(top []stackitem.Item) {
+			top[2] = stackitem.NewArray([]stackitem.Item{stackitem.Null{}, stackitem.Null{}})
+		},
+		"config null": func(top []stackitem.Item) { top[4] = stackitem.Null{} },
 		"extra field": func(top []stackitem.Item) {
 			cfg := append(append([]stackitem.Item{}, top[4].Value().([]stackitem.Item)...), stackitem.Make(0))
 			top[4] = stackitem.NewArray(cfg)
@@ -374,6 +386,15 @@ func TestDecodeErrors(t *testing.T) {
 			t.Fatalf("native: %+v", s)
 		}
 	})
+	t.Run("top level null", func(t *testing.T) {
+		f := loadFake(t)
+		f.n3[nativeKey] = n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{stackitem.Null{}}}}
+		c := newTestCollector(f)
+		c.Refresh(context.Background())
+		if s := c.Snapshot().Native.NeoN3; s.Read.Error != "decode_error" || s.Config != nil {
+			t.Fatalf("native: %+v", s)
+		}
+	})
 	t.Run("fault", func(t *testing.T) {
 		f := loadFake(t)
 		f.n3[nativeKey] = n3Answer{res: &result.Invoke{State: "FAULT"}}
@@ -392,6 +413,41 @@ func TestDecodeErrors(t *testing.T) {
 			t.Fatalf("native: %+v", s.Read)
 		}
 	})
+}
+
+// Synthetic: decimals() answers Null; the decimals stay unknown.
+func TestMetadataNotAnInteger(t *testing.T) {
+	f := loadFake(t)
+	f.n3[n3Key("0xd2a4cff31913016155e38e474a2c06d08be276cf", "decimals")] = n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{stackitem.Null{}}}}
+	c := newTestCollector(f)
+	c.Refresh(context.Background())
+	if fee := c.Snapshot().Native.NeoN3.Config.DepositFee; fee.Decimals != nil {
+		t.Fatalf("fee: %+v", fee)
+	}
+}
+
+// Synthetic: N3 hangs until its deadline; Neo X, with its own deadline, is
+// still read.
+func TestChainDeadlinesIndependent(t *testing.T) {
+	f := loadFake(t)
+	c := newTestCollector(f)
+	c.timeout = 50 * time.Millisecond
+	chains := f.chains()
+	c.chains.N3Count = func(ctx context.Context) (uint32, error) {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	c.chains.NeoXBlock = func(ctx context.Context) (uint64, error) {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return chains.NeoXBlock(ctx)
+	}
+	c.Refresh(context.Background())
+	s := c.Snapshot()
+	if s.Native.NeoN3.Read.Error != "height_unavailable" || s.Native.NeoX.Read.Status != "fresh" {
+		t.Fatalf("N3 %+v, Neo X %+v", s.Native.NeoN3.Read, s.Native.NeoX.Read)
+	}
 }
 
 // Metadata is read until known, once per process.
