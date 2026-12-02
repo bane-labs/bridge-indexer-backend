@@ -75,7 +75,9 @@ func TestRepairMessageDepositSourceProvenance(t *testing.T) {
 // that request's provenance; once the request is stored, it is restored.
 func TestSourceProvenancePreviewLatestRequestNotStored(t *testing.T) {
 	_, bs, opStore := newProvenanceStores(t)
-	for nonce := uint64(10); nonce <= 11; nonce++ {
+	// Nonces 9 to 11: their keys sort as text (10, 11, 9), so only a
+	// numeric maximum finds 11.
+	for nonce := uint64(9); nonce <= 11; nonce++ {
 		if err := opStore.SaveOperation(messageSend(nonce, 2300+nonce, fmt.Sprintf("0xsend%d", nonce), n3SendTime, "bb")); err != nil {
 			t.Fatal(err)
 		}
@@ -94,8 +96,9 @@ func TestSourceProvenancePreviewLatestRequestNotStored(t *testing.T) {
 		t.Fatalf("another nonce's provenance used: %+v", after)
 	}
 
-	// The request of nonce 12 is stored (for example recovered): restored
-	// from it, and only from it.
+	// Test-only setup: the request of nonce 12 becomes a stored operation
+	// without raising the state (live indexing or recovery would raise it
+	// themselves). The preview restores from it, and only from it.
 	if err := opStore.SaveOperation(messageSend(12, 2312, "0xsend12", n3SendTime.Add(time.Minute), "cc")); err != nil {
 		t.Fatal(err)
 	}
