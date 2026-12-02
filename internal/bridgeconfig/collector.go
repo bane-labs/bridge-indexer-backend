@@ -164,11 +164,16 @@ func discover(r *types.TokenRegistry, at time.Time, pos *types.ReadPosition, tok
 	return mark(&r.Read, at, pos, code)
 }
 
-// readSet is the tokens whose pair getter a refresh reads: the registry's
-// tokens and any found by an incomplete discovery.
-func readSet(r *types.TokenRegistry, found []string) []string {
+// readSet is the tokens whose pair getter a refresh reads. After a complete
+// discovery, exactly its list. Otherwise the last complete list, the tokens
+// this discovery found and every token with a known side, so that no side
+// keeps values from an earlier refresh as if they were current.
+func readSet(r *types.TokenRegistry, found, known []string) []string {
 	out := slices.Clone(r.Tokens)
-	for _, t := range found {
+	if r.Read.Status == "fresh" {
+		return out
+	}
+	for _, t := range append(slices.Clone(found), known...) {
 		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, t) }) {
 			out = append(out, t)
 		}
@@ -228,7 +233,7 @@ func (c *Collector) refreshN3(ctx context.Context) {
 
 	found, failure := c.n3Registry(ctx)
 	ok = discover(reg, at, pos, found, failure) && ok
-	tokens := readSet(reg, found)
+	tokens := readSet(reg, found, sideTokens(c.n3Sides, func(s *types.TokenN3Side) string { return s.Token }))
 	c.n3Sides = retain(c.n3Sides, tokens, reg)
 	for _, t := range tokens {
 		key := strings.ToLower(t)
@@ -258,6 +263,16 @@ func (c *Collector) refreshN3(ctx context.Context) {
 	for _, a := range assets {
 		c.n3Metadata(ctx, a, at)
 	}
+}
+
+// sideTokens lists the tokens of known sides, sorted.
+func sideTokens[S any](sides map[string]*S, token func(*S) string) []string {
+	out := make([]string, 0, len(sides))
+	for _, s := range sides {
+		out = append(out, token(s))
+	}
+	slices.Sort(out)
+	return out
 }
 
 // retain drops the sides of tokens a fresh complete registry no longer lists.
@@ -464,7 +479,7 @@ func (c *Collector) refreshNeoX(ctx context.Context) {
 
 	found, failure := neoXRegistry(call, c.chains.NeoXBridge)
 	ok = discover(reg, at, pos, found, failure) && ok
-	tokens := readSet(reg, found)
+	tokens := readSet(reg, found, sideTokens(c.neoXSides, func(s *types.TokenNeoXSide) string { return s.Token }))
 	c.neoXSides = retain(c.neoXSides, tokens, reg)
 	for _, t := range tokens {
 		key := strings.ToLower(t)
@@ -747,20 +762,26 @@ func (c *Collector) pairs() []types.TokenPair {
 		if k.x != "" {
 			p.NeoXToken = strp(common.HexToAddress(k.x).Hex())
 		}
-		p.Consistency, p.ConsistencyReason = assess(k.n3, k.x, p.NeoN3, p.NeoX, &c.st.Token.Registries)
+		p.Consistency, p.ConsistencyReason = assess(k.n3, k.x, p.NeoN3, p.NeoX, &c.st.Token.Registries, &c.st.Chains)
 		out = append(out, p)
 	}
 	return out
 }
 
 // assess applies the consistency rules. Only sides and registries read in
-// their chain's latest refresh (fresh) confirm anything.
-func assess(n3, x string, sn *types.TokenN3Side, sx *types.TokenNeoXSide, regs *types.TokenRegistries) (string, string) {
-	complete := func(r *types.TokenRegistry) bool { return r.Read.Status == "fresh" && r.Discovery == "complete" }
+// their chain's latest refresh confirm anything: fresh, and read at that
+// refresh's attempt time, whatever the status says.
+func assess(n3, x string, sn *types.TokenN3Side, sx *types.TokenNeoXSide, regs *types.TokenRegistries, chains *types.BridgeConfigChains) (string, string) {
+	current := func(r *types.ConfigRead, ch *types.ChainRefresh) bool {
+		return r.Status == "fresh" && r.LastSuccessAt != nil && ch.LastAttemptAt != nil && r.LastSuccessAt.Equal(*ch.LastAttemptAt)
+	}
+	complete := func(r *types.TokenRegistry, ch *types.ChainRefresh) bool {
+		return current(&r.Read, ch) && r.Discovery == "complete"
+	}
 	switch {
-	case sn != nil && sn.Read.Status != "fresh":
+	case sn != nil && !current(&sn.Read, &chains.NeoN3):
 		return "unknown", "neo_n3_read_not_fresh"
-	case sx != nil && sx.Read.Status != "fresh":
+	case sx != nil && !current(&sx.Read, &chains.NeoX):
 		return "unknown", "neo_x_read_not_fresh"
 	case sn != nil && sx != nil:
 		if !strings.EqualFold(sn.Config.CounterpartToken, x) {
@@ -771,12 +792,12 @@ func assess(n3, x string, sn *types.TokenN3Side, sx *types.TokenNeoXSide, regs *
 		}
 		return "consistent", "both_name_each_other"
 	case sn != nil:
-		if !complete(&regs.NeoX) {
+		if !complete(&regs.NeoX, &chains.NeoX) {
 			return "unknown", "neo_x_registry_not_fresh_complete"
 		}
 		return "one_sided", "not_registered_on_neo_x"
 	case sx != nil:
-		if !complete(&regs.NeoN3) {
+		if !complete(&regs.NeoN3, &chains.NeoN3) {
 			return "unknown", "neo_n3_registry_not_fresh_complete"
 		}
 		return "one_sided", "not_registered_on_neo_n3"

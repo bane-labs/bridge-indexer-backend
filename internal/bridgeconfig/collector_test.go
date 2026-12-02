@@ -475,3 +475,95 @@ func TestMetadataReadOnce(t *testing.T) {
 		t.Fatalf("calls per refresh with known metadata: %d", got)
 	}
 }
+
+// Synthetic: successive incomplete Neo X discoveries, the second ending
+// before a token the first found. Its side is still read in every refresh,
+// so a pair is judged on current values (#64 review).
+func TestNeoXSuccessiveIncompleteDiscoveries(t *testing.T) {
+	f := loadFake(t)
+	f.neoX[neoXKey(neoXBridge, selRegisteredTokens, big.NewInt(2).Bytes())] = neoXAnswer{err: errDown}
+	c := newTestCollector(f)
+	c.Refresh(context.Background())
+	if got := consistency(pairBy(t, c.Snapshot(), n3NDMEME, neoXNDMEME)); got != "consistent:both_name_each_other" {
+		t.Fatal(got)
+	}
+
+	// The next discovery stops before NDMEME, whose bridge now names NEO.
+	f.neoX[neoXKey(neoXBridge, selRegisteredTokens, big.NewInt(1).Bytes())] = neoXAnswer{err: errDown}
+	k := neoXKey(neoXBridge, selTokenBridges, common.HexToAddress(neoXNDMEME).Bytes())
+	original := f.neoX[k]
+	out := append([]byte{}, original.out...)
+	copy(out[5*32+12:6*32], common.HexToAddress(n3NEO).Bytes())
+	f.neoX[k] = neoXAnswer{out: out}
+	c.Refresh(context.Background())
+	s := c.Snapshot()
+	p := pairBy(t, s, n3NDMEME, neoXNDMEME)
+	if consistency(p) != "mismatch:neo_x_names_other_n3_token" || !p.NeoX.Read.LastSuccessAt.Equal(*s.Chains.NeoX.LastAttemptAt) {
+		t.Fatalf("old values used: %s", mustJSON(t, p))
+	}
+
+	// Its read fails: the side is stale and confirms nothing.
+	f.neoX[k] = neoXAnswer{err: errDown}
+	c.Refresh(context.Background())
+	p = pairBy(t, c.Snapshot(), n3NDMEME, neoXNDMEME)
+	if consistency(p) != "unknown:neo_x_read_not_fresh" || p.NeoX.Read.Status != "stale" {
+		t.Fatalf("pair: %s", mustJSON(t, p))
+	}
+}
+
+// Synthetic: the same on N3, where getRegisteredTokens decodes only partly.
+func TestN3SuccessiveIncompleteDiscoveries(t *testing.T) {
+	f := loadFake(t)
+	key := n3Key(mainnetN3Bridge, "getRegisteredTokens")
+	items := f.n3[key].res.Stack[0].Value().([]stackitem.Item) // NDMEME, NEO
+	bad := stackitem.NewByteArray([]byte{1})
+	registry := func(items ...stackitem.Item) n3Answer {
+		return n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{stackitem.NewArray(items)}}}
+	}
+	f.n3[key] = registry(items[0], items[1], bad)
+	c := newTestCollector(f)
+	c.Refresh(context.Background())
+	if got := consistency(pairBy(t, c.Snapshot(), n3NEO, neoXNEO)); got != "consistent:both_name_each_other" {
+		t.Fatal(got)
+	}
+
+	// The next discovery stops before NEO, whose bridge now names NDMEME.
+	f.n3[key] = registry(items[0], bad)
+	tk := n3Key(mainnetN3Bridge, "getTokenBridge", n3NEO)
+	neo := f.n3[tk].res.Stack[0].Value().([]stackitem.Item)
+	cfg := append([]stackitem.Item{}, neo[3].Value().([]stackitem.Item)...)
+	cp := common.HexToAddress(neoXNDMEME).Bytes()
+	slicesReverse(cp)
+	cfg[0] = stackitem.NewByteArray(cp)
+	f.n3[tk] = n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{stackitem.NewArray([]stackitem.Item{neo[0], neo[1], neo[2], stackitem.NewArray(cfg)})}}}
+	c.Refresh(context.Background())
+	s := c.Snapshot()
+	if reg := s.Token.Registries.NeoN3; reg.Discovery != "incomplete" || reg.DiscoveryError != "decode_error" {
+		t.Fatalf("registry: %+v", reg)
+	}
+	if got := consistency(pairBy(t, s, n3NEO, neoXNEO)); got != "mismatch:neo_n3_names_other_neo_x_token" {
+		t.Fatalf("old values used: %s", got)
+	}
+	if got := consistency(pairBy(t, s, n3NEO, neoXNDMEME)); got != "mismatch:neo_x_names_other_n3_token" {
+		t.Fatal(got)
+	}
+}
+
+// A side marked fresh but not read at its chain's latest attempt never
+// confirms a pair, whatever its status says.
+func TestAssessRequiresLatestAttempt(t *testing.T) {
+	f := loadFake(t)
+	c := newTestCollector(f)
+	c.Refresh(context.Background())
+	s := c.Snapshot()
+	p := pairBy(t, s, n3NEO, neoXNEO)
+	later := s.Chains.NeoX.LastAttemptAt.Add(time.Minute)
+	chains := s.Chains
+	chains.NeoX.LastAttemptAt = &later
+	if got, reason := assess(*p.NeoN3Token, strings.ToLower(*p.NeoXToken), p.NeoN3, p.NeoX, &s.Token.Registries, &chains); got+":"+reason != "unknown:neo_x_read_not_fresh" {
+		t.Fatalf("%s:%s", got, reason)
+	}
+	if got, _ := assess(*p.NeoN3Token, strings.ToLower(*p.NeoXToken), p.NeoN3, p.NeoX, &s.Token.Registries, &s.Chains); got != "consistent" {
+		t.Fatal(got)
+	}
+}
