@@ -86,6 +86,12 @@ func applyCompletion(txn *badger.Txn, c DestinationCompletion, raiseStates bool)
 	if err != nil {
 		return err
 	}
+	return completeOperation(txn, op, c, raiseStates)
+}
+
+// completeOperation writes op completed by c, moving its status index from
+// its current status, and raises its destination state when raiseStates.
+func completeOperation(txn *badger.Txn, op *types.BridgeOperation, c DestinationCompletion, raiseStates bool) error {
 	old := op.Status
 	op.DestBlockHeight, op.DestTxHash, op.CompletionTimestamp, op.Status = &c.DestBlock, &c.DestTxHash, &c.CompletedAt, types.StatusCompleted
 	if err := txn.Delete([]byte(statusIndexKeyForOp(old, op))); err != nil {

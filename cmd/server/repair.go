@@ -152,5 +152,69 @@ recovery is run.`,
 	}
 	arrival.Flags().BoolVar(&applyArrival, "apply", false, "write the repaired records and state")
 	cmd.AddCommand(arrival)
+
+	var applyDeferred bool
+	deferred := &cobra.Command{
+		Use:   "orphaned-deferred-completions",
+		Short: "Complete operations left pending by a deferred completion that raced their source checkpoint (#61)",
+		Long: `A destination completion (for example a Neo X distribution, claim, message
+execution or root update of an N3 deposit) that raced the source checkpoint
+storing the operation could record a deferred completion after the operation
+was stored, leaving it legacy pending or stuck. This reads only the deferred
+completions and the operations they name and lists each one:
+- completed: the operation is stored pending or stuck; --apply completes it
+  from the deferred completion (transaction, block, time, destination state),
+  as the source checkpoint would have, and removes the deferred record;
+- awaiting_source: no operation is stored yet; kept;
+- already_completed: kept.
+Lifecycle evidence and result-message indexes are not written. Without --apply
+nothing is written; a second run completes nothing. Stop the server first:
+Badger allows one process. No chain RPC, scan or recovery is run.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+			cfg, err := loadConfig(viper.New(), logger)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(cfg.DBPath); err != nil {
+				return fmt.Errorf("DB_PATH %s: %w", cfg.DBPath, err) // never create an empty database
+			}
+			open := openStoreReadOnly
+			if applyDeferred {
+				open = openStore
+			}
+			store, err := open(cfg.DBPath, logger)
+			if err != nil {
+				return fmt.Errorf("%w (stop the server first)", err)
+			}
+			defer func() { _ = store.Close() }()
+			records, err := datastore.NewOperationStore(store, nil).RepairOrphanedDeferredCompletions(applyDeferred)
+			if err != nil {
+				return err
+			}
+			orphans := 0
+			for _, r := range records {
+				if r.Action == "completed" {
+					orphans++
+				}
+			}
+			out, err := json.MarshalIndent(records, "", "  ")
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(out))
+			switch {
+			case orphans == 0:
+				fmt.Println("nothing to repair: no deferred completion names a pending or stuck operation")
+			case !applyDeferred:
+				fmt.Printf("dry run: %d operations to complete; re-run with --apply to write them\n", orphans)
+			default:
+				fmt.Printf("completed %d operations\n", orphans)
+			}
+			return nil
+		},
+	}
+	deferred.Flags().BoolVar(&applyDeferred, "apply", false, "complete the operations and remove their deferred records")
+	cmd.AddCommand(deferred)
 	return cmd
 }
