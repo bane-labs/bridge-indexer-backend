@@ -7,14 +7,14 @@ import (
 )
 
 // TestMainnetSnapshot replays the mainnet capture and compares the whole
-// snapshot with testdata/mainnet_snapshot.golden.json, the response
+// snapshot with docs/fixtures/bridge-config-mainnet-response.json, the response
 // GET /bridges/config gives for it (UPDATE_GOLDEN=1 rewrites it).
 func TestMainnetSnapshot(t *testing.T) {
 	f := loadFake(t)
 	c := newTestCollector(f)
 	c.Refresh(context.Background())
 	got := mustJSON(t, c.Snapshot()) + "\n"
-	const golden = "testdata/mainnet_snapshot.golden.json"
+	const golden = "../../docs/fixtures/bridge-config-mainnet-response.json"
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
 		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
 			t.Fatal(err)

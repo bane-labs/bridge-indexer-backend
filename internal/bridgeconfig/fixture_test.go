@@ -1,6 +1,6 @@
 package bridgeconfig
 
-// Real responses: testdata/mainnet_config_getters.json holds read-only
+// Real responses: docs/fixtures/bridge-config-mainnet-capture.json holds read-only
 // JSON-RPC exchanges with the deployed contracts on both mainnets (see its
 // _source). fakeChains replays them; overrides replace single answers and
 // are synthetic, as each test says.
@@ -100,7 +100,7 @@ type fakeChains struct {
 
 func loadFake(t *testing.T) *fakeChains {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/mainnet_config_getters.json")
+	raw, err := os.ReadFile("../../docs/fixtures/bridge-config-mainnet-capture.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,4 +229,3 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
-
