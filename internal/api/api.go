@@ -249,29 +249,32 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 	}
 
 	bt, dir := types.BridgeType(c.QueryParam("bridge_type")), types.Direction(c.QueryParam("direction"))
-	var results []types.BridgeOperation
-	switch {
-	case bt == "" && dir == "":
-		results, err = h.opStore.GetOperationsByNonce(nonce)
-	case (bt != types.BridgeTypeNative && bt != types.BridgeTypeToken && bt != types.BridgeTypeMessage) ||
-		(dir != types.DirectionDeposit && dir != types.DirectionWithdrawal):
+	if (bt != "" || dir != "") && ((bt != types.BridgeTypeNative && bt != types.BridgeTypeToken && bt != types.BridgeTypeMessage) ||
+		(dir != types.DirectionDeposit && dir != types.DirectionWithdrawal)) {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "bridge_type (native, token, message) and direction (deposit, withdrawal) are required together"})
-	default:
-		results, err = h.opStore.GetOperationsByIdentity(bt, dir, nonce)
 	}
+	results, err := h.lookupOperations(nonce, bt, dir)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-
 	if len(results) == 0 {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "no operations found for nonce"})
 	}
-	projected, err := h.projector().projectAll(results)
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-	}
+	return c.JSON(http.StatusOK, results)
+}
 
-	return c.JSON(http.StatusOK, projected)
+func (h *Handler) lookupOperations(nonce uint64, bt types.BridgeType, dir types.Direction) ([]Operation, error) {
+	var results []types.BridgeOperation
+	var err error
+	if bt == "" && dir == "" {
+		results, err = h.opStore.GetOperationsByNonce(nonce)
+	} else {
+		results, err = h.opStore.GetOperationsByIdentity(bt, dir, nonce)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return h.projector().projectAll(results)
 }
 
 // GetSyncInstances godoc
@@ -283,10 +286,7 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 // @Failure      500  {object}  ErrorResponse
 // @Router       /sync/instances [get]
 func (h *Handler) GetSyncInstances(c echo.Context) error {
-	if h.sync == nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "sync computer not configured"})
-	}
-	syncs, err := h.sync.ComputeAll()
+	syncs, err := h.syncInstances()
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -295,6 +295,13 @@ func (h *Handler) GetSyncInstances(c echo.Context) error {
 		enrichInstanceTokenSymbols(ctx, h.symbols, syncs)
 	}
 	return c.JSON(http.StatusOK, syncs)
+}
+
+func (h *Handler) syncInstances() ([]types.DirectionalInstanceSync, error) {
+	if h.sync == nil {
+		return nil, errors.New("sync computer not configured")
+	}
+	return h.sync.ComputeAll()
 }
 
 func enrichInstanceTokenSymbols(ctx context.Context, r *tokensymbol.Resolver, syncs []types.DirectionalInstanceSync) {
