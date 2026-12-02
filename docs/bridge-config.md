@@ -4,11 +4,11 @@
 
 ## Refresh
 
-- **Schedule.** A collector refreshes an in-memory snapshot at startup and every 5 minutes, with a 2-minute limit per refresh. Requests only read the snapshot and never call a chain.
+- **Schedule.** A collector refreshes an in-memory snapshot at startup and every 5 minutes. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
 - **Persistence.** None. After a restart every read is `pending` until the first refresh.
 - **Unchanged endpoints.** `/health`, `/sync/instances` and every other endpoint are unchanged. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
 - **Calls per refresh.** With today's two token pairs:
-  - N3: 6 calls (`getblockcount`, `getNativeBridge`, `getMessageBridge`, `getRegisteredTokens`, `getTokenBridge` × 2).
+  - N3: 5 invocations (`getNativeBridge`, `getMessageBridge`, `getRegisteredTokens`, `getTokenBridge` × 2), plus `getblockcount` once per configured N3 endpoint.
   - Neo X: 9 calls (`eth_blockNumber`, `nativeBridge()`, `messageBridgeState()`, `executionManager()`, `registeredTokens(0..2)`, `tokenBridges` × 2).
   - Token `symbol()` and `decimals()`: read until known, so about 10 calls once per process.
 
@@ -28,7 +28,7 @@ Every section has a `read`.
 ## Snapshot guarantees
 
 - **Neo X:** every call of one refresh runs at block `as_of.height` (`height_kind: block`), so sections read in that refresh are mutually consistent.
-- **N3:** each section is a single invocation, so it is internally consistent. Invocations run on the latest state when they are made, so one refresh can span blocks. `as_of.height` (`height_kind: at_least`) is the height before the refresh, which makes it a lower bound.
+- **N3:** each section is a single invocation, so it is internally consistent. Invocations run on the latest state of whichever pooled endpoint answers, so one refresh can span blocks. `as_of.height` (`height_kind: at_least`) is a lower bound: before the invocations the collector reads `getblockcount` from every configured N3 endpoint and takes the lowest. N3 blocks are final and a node's height only grows, so no later invocation runs below that height. An endpoint that balances over several nodes counts as one endpoint here, so the bound holds only if those nodes do not lag each other.
 - **Across chains:** N3 and Neo X are read independently. Values shown side by side, such as deposit nonces, are not an atomic cross-chain comparison, and a difference may be a relay in flight.
 
 ## Units
@@ -36,12 +36,13 @@ Every section has a `read`.
 - **Amounts** are `{raw, asset, decimals}`:
   - `raw` is the exact integer the contract stores, as a string.
   - `asset` is `{chain, kind, contract, symbol}`, and only `chain` + `contract` identifies it. `kind: native_coin` is Neo X's native GAS, which has no contract.
-  - `decimals` and `symbol` come from the token's own `symbol()` and `decimals()`. They are null while unknown, are never guessed, and a symbol never identifies an asset. Neo X native GAS has 18 decimals by definition.
+  - `decimals` and `symbol` come from the token's own `symbol()` and `decimals()`. They are null while unknown, are never guessed, and a symbol never identifies an asset. Neo X native GAS has no contract to read: its 18 decimals and the symbol `GAS` are fixed by definition of the native currency.
+  - A token side's `metadata.read_at` is when the latest of its `symbol` and `decimals` was read.
   - The decimal value is `raw / 10^decimals`.
 - **Fees:**
   - On N3, fees are paid in N3 GAS (`0xd2a4cff31913016155e38e474a2c06d08be276cf`).
   - On Neo X, fees are paid in native GAS.
-  - Neither chain charges fees in the bridged token.
+  - Token bridges never charge fees in the bridged token. For the native bridge, the fee asset and the bridged asset are both GAS.
 - **Limits:** min and max are in that chain's units of the bridged asset, before scaling.
 - **`decimal_scaling_exponent`** is the contract's `decimalScalingFactor`. It is a base-10 exponent, not a multiplier: an amount on that chain is the shared event amount × 10^exponent. A Neo X withdrawal must also be a multiple of 10^exponent. For example, NEO has 0 decimals on N3 and 18 on Neo X, with Neo X exponent 18. See [amount format](amount-format.md).
 - **`execution_window`** is in milliseconds on N3 and seconds on Neo X. It is the current setting, which applies to messages stored after it was set. Each message's recorded deadline (`executionDeadline`, #55) stays authoritative, and this endpoint never feeds operation expiry.

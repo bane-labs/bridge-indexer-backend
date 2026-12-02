@@ -240,7 +240,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	stuckDetector.SetPaused(operational.OperationPaused)
 
 	bridgeConfig := bridgeconfig.New(bridgeconfig.Chains{
-		N3Invoke: n3Client.InvokeFunction, N3Count: n3Client.GetBlockCount,
+		N3Invoke: n3Client.InvokeFunction, N3Count: n3Client.MinBlockCount,
 		NeoXCall: func(ctx context.Context, to common.Address, data []byte, block *big.Int) ([]byte, error) {
 			return neoxClient.CallContractAt(ctx, ethereum.CallMsg{To: &to, Data: data}, block)
 		},

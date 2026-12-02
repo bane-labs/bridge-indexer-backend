@@ -206,6 +206,33 @@ func (c *Client) GetBlockCount(ctx context.Context) (uint32, error) {
 	})
 }
 
+// MinBlockCount returns the lowest block count among the pooled endpoints,
+// one call each. N3 blocks are final and a node's count only grows, so an
+// invocation on any pooled endpoint after it runs at height
+// MinBlockCount-1 or later (an endpoint balancing over several nodes is
+// one endpoint here). No retry: any failure fails the call.
+func (c *Client) MinBlockCount(ctx context.Context) (uint32, error) {
+	seen := map[string]bool{}
+	var low uint32
+	for _, p := range c.pool {
+		if seen[p.endpoint] {
+			continue
+		}
+		seen[p.endpoint] = true
+		if err := c.waitForPacing(ctx, p); err != nil {
+			return 0, err
+		}
+		n, err := p.client.GetBlockCount()
+		if err != nil {
+			return 0, err
+		}
+		if len(seen) == 1 || n < low {
+			low = n
+		}
+	}
+	return low, nil
+}
+
 // GetBlockHash returns the hash of the block at index (LE, no prefix).
 func (c *Client) GetBlockHash(ctx context.Context, index uint32) (string, error) {
 	h, err := retry(c, ctx, func(rpc *rpcclient.Client) (util.Uint256, error) { return rpc.GetBlockHash(index) })

@@ -13,8 +13,9 @@ import (
 )
 
 // n3Node answers getversion and getnativecontracts with the recorded
-// mainnet responses, with the network magic overridden.
-func n3Node(t *testing.T, network uint32) *httptest.Server {
+// mainnet responses, with the network magic overridden, and getblockcount
+// with count (synthetic).
+func n3Node(t *testing.T, network uint32, count ...uint32) *httptest.Server {
 	t.Helper()
 	raw, err := os.ReadFile("../../docs/fixtures/recovery-incidents.json")
 	if err != nil {
@@ -41,6 +42,9 @@ func n3Node(t *testing.T, network uint32) *httptest.Server {
 		t.Fatal("recorded getversion/getnativecontracts missing")
 	}
 	answers["getversion"]["result"].(map[string]any)["protocol"].(map[string]any)["network"] = network
+	if len(count) == 1 {
+		answers["getblockcount"] = map[string]any{"result": count[0]}
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
@@ -71,5 +75,26 @@ func TestN3ClientRefusesMixedNetworks(t *testing.T) {
 	defer c.Close()
 	if n, _ := c.Network(context.Background()); n != 860833102 {
 		t.Fatalf("network %d", n)
+	}
+}
+
+// MinBlockCount is the lowest count of the pooled endpoints, whichever
+// connection round-robin would pick.
+func TestMinBlockCount(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ahead, behind := n3Node(t, 860833102, 1005), n3Node(t, 860833102, 1000)
+	c, err := NewClient(context.Background(), []string{ahead.URL, behind.URL}, 4, logger, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for i := 0; i < 3; i++ {
+		if n, err := c.MinBlockCount(context.Background()); err != nil || n != 1000 {
+			t.Fatalf("min block count %d %v", n, err)
+		}
+	}
+	behind.Close()
+	if _, err := c.MinBlockCount(context.Background()); err == nil {
+		t.Fatal("an unreachable endpoint is not a lower bound")
 	}
 }

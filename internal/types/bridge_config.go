@@ -53,7 +53,8 @@ type ConfigRead struct {
 
 // ReadPosition is where values were read. Neo X: every call of the refresh
 // ran at exactly this block. Neo N3: invocations ran on the latest state when
-// made, so at this height or a later one.
+// made, at this height or a later one (the lowest height of the configured
+// N3 endpoints before the refresh).
 type ReadPosition struct {
 	Chain      string `json:"chain" enums:"neo_n3,neo_x"`
 	Height     uint64 `json:"height"`
@@ -280,7 +281,8 @@ type TokenPair struct {
 }
 
 // TokenMetadata is a token's symbol() and decimals(), read once per
-// process; each is null until read.
+// process; each is null until read. read_at is when the latest of the two
+// was read.
 type TokenMetadata struct {
 	Symbol   *string    `json:"symbol" extensions:"x-nullable"`
 	Decimals *int       `json:"decimals" extensions:"x-nullable"`
