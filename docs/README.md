@@ -10,6 +10,10 @@ The [settlement and execution specification](operation-lifecycle.md) defines the
 
 The [amount format](amount-format.md) describes the `amount_format` API field, the event units of each bridge and the evidence behind them.
 
+## Bridge configuration
+
+The [bridge configuration](bridge-config.md) guide describes `GET /bridges/config`: its refresh, read statuses, snapshot guarantees, units, registry discovery and pair consistency.
+
 ## Structure
 
 Please add documentation files to this directory as needed:

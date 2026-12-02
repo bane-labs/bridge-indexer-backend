@@ -402,6 +402,18 @@ definitions:
       updated:
         type: string
     type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.Amount:
+    properties:
+      asset:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.AssetRef'
+      decimals:
+        description: Decimals of the asset; null when its metadata is unknown.
+        type: integer
+        x-nullable: true
+      raw:
+        description: Exact base-10 integer as the contract stores it; never rounded.
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.AmountFormat:
     properties:
       amount_decimals:
@@ -420,6 +432,55 @@ definitions:
         type: integer
     required:
     - amount_decimals
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.AssetRef:
+    properties:
+      chain:
+        enum:
+        - neo_n3
+        - neo_x
+        type: string
+      contract:
+        description: |-
+          N3 script hash in display order (0x…) or Neo X checksummed address;
+          null only for native_coin.
+        type: string
+        x-nullable: true
+      kind:
+        description: 'native_coin: Neo X''s native GAS, which has no contract.'
+        enum:
+        - nep17
+        - erc20
+        - native_coin
+        type: string
+      symbol:
+        description: Display only; null when unknown.
+        type: string
+        x-nullable: true
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfig:
+    properties:
+      api_version:
+        enum:
+        - v1
+        type: string
+      chains:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfigChains'
+      message:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageBridgeConfigs'
+      native:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeBridgeConfigs'
+      refresh_interval_seconds:
+        type: integer
+      token:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenBridgeConfigs'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfigChains:
+    properties:
+      neo_n3:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh'
+      neo_x:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh'
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeHealth:
     properties:
@@ -519,6 +580,76 @@ definitions:
       tipHeight:
         type: integer
         x-nullable: true
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ChainRefresh:
+    properties:
+      as_of:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition'
+        description: Chain position of the latest attempt; null when unknown.
+        x-nullable: true
+      last_attempt_at:
+        description: Start of the latest refresh attempt; null before the first.
+        format: date-time
+        type: string
+        x-nullable: true
+      last_complete_success_at:
+        description: |-
+          Last refresh in which every section of this chain was read; null
+          before the first.
+        format: date-time
+        type: string
+        x-nullable: true
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead:
+    properties:
+      as_of:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition'
+        description: Chain position of the values shown; null when there are none.
+        x-nullable: true
+      error:
+        description: |-
+          Why the latest attempt failed; never RPC text. Absent when fresh or
+          pending. discovery_incomplete: registries only, see discovery_error.
+        enum:
+        - rpc_error
+        - reverted
+        - fault
+        - decode_error
+        - height_unavailable
+        - discovery_incomplete
+        type: string
+      last_attempt_at:
+        description: Latest refresh attempt of this section; null when pending.
+        format: date-time
+        type: string
+        x-nullable: true
+      last_success_at:
+        description: When the values shown were read; null when there are none.
+        format: date-time
+        type: string
+        x-nullable: true
+      status:
+        description: |-
+          fresh: read in this chain's latest refresh. stale: the latest refresh
+          failed for this section; the values are the last good ones.
+          unavailable: never read successfully; no values. pending: no refresh
+          has run yet.
+        enum:
+        - fresh
+        - stale
+        - unavailable
+        - pending
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState:
+    properties:
+      nonce:
+        type: integer
+      root:
+        description: 32-byte root, 0x-prefixed hex, bytes as stored.
+        type: string
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.DelayMetrics:
     properties:
@@ -676,6 +807,17 @@ definitions:
     - DirectionalSyncStatusSourceAhead
     - DirectionalSyncStatusRootMismatch
     - DirectionalSyncStatusUnknown
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ExecutionWindow:
+    properties:
+      unit:
+        enum:
+        - milliseconds
+        - seconds
+        type: string
+      value:
+        description: Exact integer.
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.HealthIssue:
     properties:
       bridgeType:
@@ -738,6 +880,203 @@ definitions:
         type: string
       updated_at:
         type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageBridgeConfigs:
+    properties:
+      neo_n3:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3Section'
+      neo_x:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXSection'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig:
+    properties:
+      execution_manager:
+        description: N3 script hash or Neo X address.
+        type: string
+      execution_window:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ExecutionWindow'
+      max_message_size_bytes:
+        type: integer
+      max_messages_per_batch:
+        description: Messages per relayed batch arriving on this chain.
+        type: integer
+      sending_fee:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: 'Fee per message sent from this chain: N3 GAS, or native GAS
+          on Neo X.'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3Section:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig'
+        x-nullable: true
+      contract:
+        type: string
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3State'
+        x-nullable: true
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageN3State:
+    properties:
+      evm_to_neo_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Incoming: messages relayed from Neo X.'
+      neo_to_evm_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Outgoing: messages sent from N3.'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXSection:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageConfig'
+        x-nullable: true
+      contract:
+        type: string
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXState'
+        x-nullable: true
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXState:
+    properties:
+      evm_to_neo_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Outgoing: messages sent from Neo X.'
+      executing_paused:
+        type: boolean
+      neo_to_evm_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Incoming: messages relayed from N3.'
+      paused:
+        type: boolean
+      sending_paused:
+        type: boolean
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeBridgeConfigs:
+    properties:
+      neo_n3:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Section'
+      neo_x:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXSection'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Config:
+    properties:
+      decimal_scaling_exponent:
+        description: |-
+          decimalScalingFactor: a base-10 exponent, not a multiplier. An amount
+          on this chain is the shared event amount × 10^exponent.
+        type: integer
+      deposit_fee:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Fee per N3 → Neo X deposit, paid in N3 GAS.
+      max_deposit:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+      max_total_deposited:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Cap on contract_state.total_deposited.
+      max_withdrawals_per_batch:
+        description: Withdrawals per relayed batch arriving on N3.
+        type: integer
+      min_deposit:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Per-deposit limits in native_token units, before scaling.
+      native_token:
+        description: N3 token bridged as native (script hash).
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Section:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3Config'
+        x-nullable: true
+      contract:
+        type: string
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3State'
+        x-nullable: true
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeN3State:
+    properties:
+      deposit_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Outgoing: deposits requested on N3.'
+      paused:
+        type: boolean
+      total_deposited:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+      withdrawal_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Incoming: withdrawals relayed from Neo X.'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXConfig:
+    properties:
+      decimal_scaling_exponent:
+        description: 'decimalScalingFactor: a base-10 exponent, not a multiplier.'
+        type: integer
+      max_deposits_per_batch:
+        description: Deposits per relayed batch arriving on Neo X.
+        type: integer
+      max_withdrawal:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+      min_withdrawal:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: |-
+          Per-withdrawal limits in native GAS, before scaling; a withdrawal must
+          also be a multiple of 10^decimal_scaling_exponent.
+      withdrawal_fee:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Fee per Neo X → N3 withdrawal, in native GAS.
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXSection:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NativeNeoXConfig'
+        x-nullable: true
+      contract:
+        type: string
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState'
+        x-nullable: true
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState:
+    properties:
+      deposit_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Incoming: deposits relayed from N3.'
+      paused:
+        type: boolean
+      withdrawal_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Outgoing: withdrawals requested on Neo X.'
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.OperationStatus:
     enum:
@@ -821,6 +1160,21 @@ definitions:
     - OperationalUnhealthy
     - OperationalPaused
     - OperationalUnknown
+  github_com_bane-labs_bridge-indexer-backend_internal_types.ReadPosition:
+    properties:
+      chain:
+        enum:
+        - neo_n3
+        - neo_x
+        type: string
+      height:
+        type: integer
+      height_kind:
+        enum:
+        - block
+        - at_least
+        type: string
+    type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.RelayCounts:
     properties:
       awaiting:
@@ -898,6 +1252,199 @@ definitions:
           the total.
         items:
           $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.SyncOffender'
+        type: array
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenBridgeConfigs:
+    properties:
+      pairs:
+        items:
+          $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenPair'
+        type: array
+      registries:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistries'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata:
+    properties:
+      decimals:
+        type: integer
+        x-nullable: true
+      read_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      symbol:
+        type: string
+        x-nullable: true
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Config:
+    properties:
+      counterpart_token:
+        description: The Neo X token as this contract names it.
+        type: string
+      decimal_scaling_exponent:
+        description: 'decimalScalingFactor: a base-10 exponent, not a multiplier.'
+        type: integer
+      deposit_fee:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Fee per deposit, paid in N3 GAS (never the token).
+      max_deposit:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+      max_withdrawals_per_batch:
+        type: integer
+      min_deposit:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Per-deposit limits in this token, before scaling.
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Side:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Config'
+        x-nullable: true
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3State'
+        x-nullable: true
+      metadata:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata'
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+      token:
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3State:
+    properties:
+      deposit_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Outgoing: deposits requested on N3.'
+      paused:
+        type: boolean
+      withdrawal_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
+        description: 'Incoming: withdrawals relayed from Neo X.'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXConfig:
+    properties:
+      counterpart_token:
+        description: The N3 token as this contract names it.
+        type: string
+      decimal_scaling_exponent:
+        description: 'decimalScalingFactor: a base-10 exponent, not a multiplier.'
+        type: integer
+      max_deposits_per_batch:
+        type: integer
+      max_withdrawal:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+      min_withdrawal:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Per-withdrawal limits in this token, before scaling.
+      withdrawal_fee:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.Amount'
+        description: Fee per withdrawal, paid in native GAS (never the token).
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXSide:
+    properties:
+      config:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXConfig'
+        x-nullable: true
+      contract_state:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.NeoXBridgeState'
+        x-nullable: true
+      metadata:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenMetadata'
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+      token:
+        type: string
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenPair:
+    properties:
+      consistency:
+        description: |-
+          consistent: both sides fresh and naming each other. mismatch: both
+          fresh, one names a different counterpart. one_sided: one side fresh,
+          and the other chain's fresh complete registry lacks its counterpart.
+          unknown: anything else (a stale or unavailable side, an incomplete
+          registry). Stale and fresh values never confirm a pair.
+        enum:
+        - consistent
+        - mismatch
+        - one_sided
+        - unknown
+        type: string
+      consistency_reason:
+        type: string
+      neo_n3:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenN3Side'
+        description: Null when that chain does not register this side (or is not known
+          to).
+        x-nullable: true
+      neo_n3_token:
+        description: |-
+          The exact pair: N3 script hash and Neo X address. Null when not known:
+          the side naming it has never been read.
+        type: string
+        x-nullable: true
+      neo_x:
+        allOf:
+        - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenNeoXSide'
+        x-nullable: true
+      neo_x_token:
+        type: string
+        x-nullable: true
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistries:
+    properties:
+      neo_n3:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry'
+      neo_x:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry'
+    type: object
+  github_com_bane-labs_bridge-indexer-backend_internal_types.TokenRegistry:
+    properties:
+      bound:
+        description: At most this many tokens are enumerated.
+        type: integer
+      contract:
+        type: string
+      discovery:
+        description: |-
+          Latest discovery. complete: the verified end was reached (N3: the
+          whole list in one call; Neo X: a revert with empty data at the next
+          index), and tokens is that list. incomplete: see discovery_error; the
+          read is then stale or unavailable and tokens is the last complete list.
+          Absent while pending.
+        enum:
+        - complete
+        - incomplete
+        type: string
+      discovery_error:
+        description: |-
+          Why discovery is incomplete. An RPC failure or unexpected revert is
+          never taken as the end of the registry.
+        enum:
+        - rpc_error
+        - reverted_unexpected
+        - decode_error
+        - bound_reached
+        type: string
+      read:
+        $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ConfigRead'
+      tokens:
+        description: |-
+          Registered tokens of the values shown (N3 script hashes or Neo X
+          addresses).
+        items:
+          type: string
         type: array
     type: object
   internal_api.ErrorResponse:
@@ -1336,6 +1883,32 @@ info:
   title: Bridge Indexer API
   version: "1.0"
 paths:
+  /bridges/config:
+    get:
+      description: |-
+        Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state
+        their configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests
+        never call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays
+        the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after
+        a failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,
+        kind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X
+        values of one refresh are read at one block; N3 values at the stated height or later; the two chains are
+        never read atomically together. execution_window is the current setting: each message's recorded deadline
+        stays authoritative. Always 200 once the server runs; before the first refresh every read is pending.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.BridgeConfig'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_api.ErrorResponse'
+      summary: Bridge contract configuration and contract-read state
+      tags:
+      - bridges
   /health:
     get:
       description: |-

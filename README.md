@@ -198,6 +198,7 @@ Must be able to run as a single binary. Suitable for long-running indexing workl
 - `GET /health/bridges` - Health per bridge type (native/token/message)
 - `GET /health/delays` - Average completion times (24h/7d)
 - `GET /recovery/verification` - N3 recovery verification progress (#46)
+- `GET /bridges/config` - Bridge contract configuration and contract-read state on both chains, refreshed every 5 minutes (#63); see [docs/bridge-config.md](docs/bridge-config.md)
 
 ### Indexing State
 

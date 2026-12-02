@@ -1,0 +1,518 @@
+{
+ "_source": "Real responses, unedited. Read-only JSON-RPC exchanges captured 2026-12-02T10:47:43Z from public mainnet nodes (N3 /NEO-GO:0.123.0/, Neo X Geth/nodes/node1/v0.7.0-stable-0e43a826/linux-amd64/go1.26.0, chain id 47763) by a bounded script (29 calls): N3 invokefunction of NeoXBridge 0xbb19cfc864b73159277e1fd39694b3fd5fc613d2 (release 3.0.0) and MessageBridge 0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11 (release 1.0.0) getters, then symbol/decimals of GAS and each registered token, between the block counts shown; Neo X eth_call of Bridge 0x1212\u20260004 (3.0.0) and MessageBridge 0x1212\u20260009 (1.0.0) getters, all at the block shown, registeredTokens(i) up to its end (an empty revert), then symbol/decimals of each registered token. Each entry is the request as sent and the response (result, or the JSON-RPC error) as received.",
+ "captured_at": "2026-12-02T10:47:43Z",
+ "neo_n3": {
+  "node": "/NEO-GO:0.123.0/",
+  "blockcount_before": 15383751,
+  "invocations": [
+   {
+    "contract": "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2",
+    "method": "getNativeBridge",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Integer",
+         "value": "14469311365594"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "3029"
+          },
+          {
+           "type": "ByteString",
+           "value": "P2XpMc67tiyhePpt9zx3TXdfhvza6lt0GLIn7xiUae8="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "2267"
+          },
+          {
+           "type": "ByteString",
+           "value": "R5dSQFvxxkHxjZ7990V6vYPk8jCaCIllIrwqPM5FosM="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "10000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "40000000000000"
+          },
+          {
+           "type": "ByteString",
+           "value": "z3bii9AGLEpHjuNVYQETGfPPpNI="
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2",
+    "method": "getRegisteredTokens",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "ByteString",
+         "value": "8S9Rm8HJ3Fa3dr5XInppRRl20Vc="
+        },
+        {
+         "type": "ByteString",
+         "value": "9WPqQLwoPU0OBcSOowWz8qBzQO8="
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2",
+    "method": "getTokenBridge",
+    "params": [
+     {
+      "type": "Hash160",
+      "value": "0x57d1761945697a2257be76b756dcc9c19b512ff1"
+     }
+    ],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "27"
+          },
+          {
+           "type": "ByteString",
+           "value": "XHRBaUge/PzuJlDC9iqDUihPDHjZyK8HMq4A8QDWvIM="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "26"
+          },
+          {
+           "type": "ByteString",
+           "value": "CgJzxXDB33eniVW0/tW+kJxlWvDkq7lAq2oYSsQCvqo="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "BtG1JoMdJInEtH6l8tD2XODeFug="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100000000000000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xbb19cfc864b73159277e1fd39694b3fd5fc613d2",
+    "method": "getTokenBridge",
+    "params": [
+     {
+      "type": "Hash160",
+      "value": "0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5"
+     }
+    ],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Integer",
+         "value": "0"
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "225"
+          },
+          {
+           "type": "ByteString",
+           "value": "V66WMDfzaGS8mIISIZyfxKpXHEItvGYdpqDItxYeQZk="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "194"
+          },
+          {
+           "type": "ByteString",
+           "value": "LCuIeiiwzzZVIkR1kfrn82jzAN+gXQDnglWK2IlX6Uw="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "ByteString",
+           "value": "j4Imu+c+PNkvg/vWQ/30g9w2h8I="
+          },
+          {
+           "type": "Integer",
+           "value": "1000000"
+          },
+          {
+           "type": "Integer",
+           "value": "1"
+          },
+          {
+           "type": "Integer",
+           "value": "100000"
+          },
+          {
+           "type": "Integer",
+           "value": "100"
+          },
+          {
+           "type": "Integer",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xde9cc59df7484ae2f2d2c1ce7a66dccbd5c8bd11",
+    "method": "getMessageBridge",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Array",
+       "value": [
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "15"
+          },
+          {
+           "type": "ByteString",
+           "value": "vYo74h0y12nI+A5/gDFmqnwpvftyoxWquzZ4hp6zJPY="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "12"
+          },
+          {
+           "type": "ByteString",
+           "value": "JGKm5bb+4a9w2WNY4264aMXhgfqczQJEDBeSFbn+tVw="
+          }
+         ]
+        },
+        {
+         "type": "Array",
+         "value": [
+          {
+           "type": "Integer",
+           "value": "3500000"
+          },
+          {
+           "type": "Integer",
+           "value": "800"
+          },
+          {
+           "type": "Integer",
+           "value": "10"
+          },
+          {
+           "type": "ByteString",
+           "value": "6t+wd4d/7xTVzyK7VYUUPCUHihw="
+          },
+          {
+           "type": "Integer",
+           "value": "1209600000"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xd2a4cff31913016155e38e474a2c06d08be276cf",
+    "method": "symbol",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "ByteString",
+       "value": "R0FT"
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xd2a4cff31913016155e38e474a2c06d08be276cf",
+    "method": "decimals",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Integer",
+       "value": "8"
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0x57d1761945697a2257be76b756dcc9c19b512ff1",
+    "method": "symbol",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "ByteString",
+       "value": "TkRNRU1F"
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0x57d1761945697a2257be76b756dcc9c19b512ff1",
+    "method": "decimals",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Integer",
+       "value": "8"
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5",
+    "method": "symbol",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "ByteString",
+       "value": "TkVP"
+      }
+     ]
+    }
+   },
+   {
+    "contract": "0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5",
+    "method": "decimals",
+    "params": [],
+    "result": {
+     "state": "HALT",
+     "exception": null,
+     "stack": [
+      {
+       "type": "Integer",
+       "value": "0"
+      }
+     ]
+    }
+   }
+  ],
+  "blockcount_after": 15383751
+ },
+ "neo_x": {
+  "node": "Geth/nodes/node1/v0.7.0-stable-0e43a826/linux-amd64/go1.26.0",
+  "chain_id": "0xba93",
+  "block": "0x81560c",
+  "calls": [
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0x1a0b79bf",
+    "block": "0x81560c",
+    "result": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000bd53f65e931cebbb62ca178fa6df73c774d775f86fcdaea5b7418b227ef189469ef00000000000000000000000000000000000000000000000000000000000008db479752405bf1c641f18d9efdf7457abd83e4f2309a08896522bc2a3cce45a2c3000000000000000000000000000000000000000000000000006a94d74f430000000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000152d02c7e14af68000000000000000000000000000000000000000000000000000000000000000000064000000000000000000000000000000000000000000000000000000000000000a"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0x9a0ba2ea0000000000000000000000000000000000000000000000000000000000000000",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000c28736dc83f4fd43d6fb832fd93c3ee7bb26828f"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0xb27a4300000000000000000000000000c28736dc83f4fd43d6fb832fd93c3ee7bb26828f",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e157ae963037f36864bc988212219c9fc4aa571c422dbc661da6a0c8b7161e419900000000000000000000000000000000000000000000000000000000000000c22c2b887a28b0cf365522447591fae7f368f300dfa05d00e782558ad88957e94c000000000000000000000000ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5000000000000000000000000000000000000000000000000006a94d74f4300000000000000000000000000000000000000000000000000000de0b6b3a76400000000000000000000000000000000000000000000000069e10de76676d080000000000000000000000000000000000000000000000000000000000000000000640000000000000000000000000000000000000000000000000000000000000012"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0x9a0ba2ea0000000000000000000000000000000000000000000000000000000000000001",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000e816dee05cf6d0f2a57eb4c489241d8326b5d106"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0xb27a4300000000000000000000000000e816dee05cf6d0f2a57eb4c489241d8326b5d106",
+    "block": "0x81560c",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001b5c744169481efcfcee2650c2f62a8352284f0c78d9c8af0732ae00f100d6bc83000000000000000000000000000000000000000000000000000000000000001a0a0273c570c1df77a78955b4fed5be909c655af0e4abb940ab6a184ac402beaa00000000000000000000000057d1761945697a2257be76b756dcc9c19b512ff1000000000000000000000000000000000000000000000000006a94d74f43000000000000000000000000000000000000000000000000021e19e0c9bab240000000000000000000000000000000000000000000000000d3c21bcecceda10000000000000000000000000000000000000000000000000000000000000000000064000000000000000000000000000000000000000000000000000000000000000a"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000004",
+    "data": "0x9a0ba2ea0000000000000000000000000000000000000000000000000000000000000002",
+    "block": "0x81560c",
+    "error": {
+     "code": 3,
+     "message": "execution reverted",
+     "data": "0x"
+    }
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000009",
+    "data": "0x9475b5b6",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c2462a6e5b6fee1af70d96358e36eb868c5e181fa9ccd02440c179215b9feb55c000000000000000000000000000000000000000000000000000000000000000fbd8a3be21d32d769c8f80e7f803166aa7c29bdfb72a315aabb3678869eb324f6000000000000000000000000000000000000000000000000007c5850872380000000000000000000000000000000000000000000000000000000000000000320000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000093a80"
+   },
+   {
+    "to": "0x1212000000000000000000000000000000000009",
+    "data": "0x483abb9f",
+    "block": "0x81560c",
+    "result": "0x00000000000000000000000085776439bbe26a3b6f91bab0fb8ef3fdc769f385"
+   },
+   {
+    "to": "0xc28736dc83f4fd43d6fb832fd93c3ee7bb26828f",
+    "data": "0x95d89b41",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000034e454f0000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "to": "0xc28736dc83f4fd43d6fb832fd93c3ee7bb26828f",
+    "data": "0x313ce567",
+    "block": "0x81560c",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000012"
+   },
+   {
+    "to": "0xe816dee05cf6d0f2a57eb4c489241d8326b5d106",
+    "data": "0x95d89b41",
+    "block": "0x81560c",
+    "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000064e444d454d450000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "to": "0xe816dee05cf6d0f2a57eb4c489241d8326b5d106",
+    "data": "0x313ce567",
+    "block": "0x81560c",
+    "result": "0x0000000000000000000000000000000000000000000000000000000000000012"
+   }
+  ]
+ }
+}
