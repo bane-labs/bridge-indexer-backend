@@ -21,10 +21,16 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 		var reconciled []WriteOp
 		normalized := make([]*types.BridgeOperation, 0, len(ops))
 		for _, op := range ops {
+			// A stored completed or stuck record is kept as it is, and so is
+			// any deferred completion naming it (for the repair).
+			if op.Status == types.StatusPending && operationAdvanced(txnGetter(txn), operationKeyForOp(op)) {
+				continue
+			}
 			result, err := reconcileDeferredCompletionWith(txnGetter(txn), op, &reconciled)
 			if err != nil {
 				return err
 			}
+			claimTokenDeferredKeys(result, &reconciled)
 			normalized = append(normalized, result)
 		}
 		if checkpointReadHook != nil {

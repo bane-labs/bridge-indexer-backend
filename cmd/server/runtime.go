@@ -181,7 +181,8 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		return nil, fmt.Errorf("failed to create N3 indexer: %w", err)
 	}
 
-	neoxEventProc := indexer.NewNeoXEventProcessor(opStore, cfg.NeoXTokenBridge, cfg.NeoXMessageBridge, logger)
+	// N3 deposit completions from Neo X events commit with the Neo X checkpoint.
+	neoxEventProc := indexer.NewNeoXEventProcessor(indexer.NewCheckpointCompletions(opStore), cfg.NeoXTokenBridge, cfg.NeoXMessageBridge, logger)
 	pauseDetector := monitor.NewPauseDetector(store, logger)
 	neoxIndexer := indexer.NewNeoXIndexer(
 		neoxClient, store, opStore, bridgeStateStore, neoxEventProc, neoxContracts,

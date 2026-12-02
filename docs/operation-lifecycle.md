@@ -567,6 +567,45 @@ These messages never execute. They are final once they arrive on N3, but their r
 
 No chain RPC, scan or replay is needed. To roll back, restore the backup.
 
+### Destination completions and the source checkpoint (#61)
+
+A destination event completes a source operation in the legacy projection. On Neo X these events complete N3 deposits: native deposit, claimable and claim; token deposit, claimable and claim; message `Execution`; and a message root update of its own nonce. If the operation is not stored yet, the completion is recorded as a deferred completion, which the source checkpoint applies when it stores the operation.
+
+**The race (before #61).** The live Neo X event processor applied these completions while decoding a range, outside any transaction, and before the range's checkpoint. Two interleavings went wrong:
+- **Lost completion:**
+  1. The completion found no N3 deposit.
+  2. The N3 checkpoint stored the deposit.
+  3. The completion then wrote its deferred completion.
+
+  The deposit stayed `pending`, or later `stuck`, with an orphaned deferred record, although its destination evidence was stored.
+- **Inconsistent index:** `MarkStuck` committed between the completion's read and its write. The `stuck` status index then survived next to the completed record.
+
+Relay counts and alerts use lifecycle evidence, so only the legacy status was wrong.
+
+**Now:**
+- A completion reads and writes in one retried transaction: the record lookup (including the exact token pair), the deferred completion, the status index of the current status, and the destination state. The standalone `UpdateOperationCompletion` used by the backfiller works this way.
+- The live Neo X processor records its completions. The Neo X checkpoint applies them in its own transaction, as recovery applies its recorded completions, so they commit with the checkpoint they belong to.
+- A concurrent commit to the record, its deferred completion or its status makes the transaction conflict, and the retry decides again.
+- **Token completions** look the pair up by a range scan, and Badger cannot detect a record inserted into a scanned range. So a source checkpoint storing a token operation still pending deletes the (absent) deferred keys a completion could write, which forces such a completion to conflict.
+- **Errors:** a completion that cannot be read or written now fails the Neo X checkpoint, and the range is retried, instead of being logged and skipped. Only the best-effort token-source hint used for a destination-state fallback skips an undecodable bridge-metadata entry, as before.
+- **Advanced records:** a checkpoint re-storing an operation that is already stored `completed` or `stuck` leaves it as it is, and leaves any deferred completion naming it for the repair.
+- **Unchanged:** the same events complete the same operations. Arrival stays separate from execution.
+
+**Existing records:**
+1. Stop the server and back up the database (Badger allows one process).
+2. Run `bridge-indexer repair orphaned-deferred-completions`. This is a dry run and read-only. It lists every stored deferred completion:
+   - `completed`: the operation it names is stored `pending` or `stuck`. The race left it.
+   - `superseded`: another deferred completion of the same operation is applied instead, the one the source checkpoint prefers (exact pair, then by destination token, then unscoped); kept.
+   - `awaiting_source`: no operation is stored yet; it is kept.
+   - `already_completed`: kept.
+   - `ambiguous`: kept, never guessed.
+
+   Token matching is strict. A record names its exact pair, or else matches the single stored pair of the nonce with its destination token. A record never completes a pair with another destination token, and several matching pairs give `ambiguous`. Each record shows the matched operation's status and pair.
+3. Run `bridge-indexer repair orphaned-deferred-completions --apply`. It completes each `completed` operation from its deferred completion (transaction, block, time and destination state), as the source checkpoint would have, and removes the deferred record, in one transaction. Lifecycle evidence and result-message indexes are not written, and a second run completes nothing.
+4. Restart the server.
+
+No chain RPC, scan or replay is needed. To roll back, restore the backup.
+
 ## Contract evidence
 
 The mappings were checked on November 23, 2026 against these pinned official source revisions. Historical event decoding must also match the ABI of the contract implementation at the event's block.
