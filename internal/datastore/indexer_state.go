@@ -33,6 +33,7 @@ func (s *Store) SaveNeoXLifecycleCheckpoint(state *types.IndexerState, ops []*ty
 			if err != nil {
 				return err
 			}
+			claimTokenDeferredKeys(normalized, &writeOps)
 			if normalized.Status == types.StatusPending && operationAdvanced(get, operationKeyForOp(normalized)) {
 				continue
 			}

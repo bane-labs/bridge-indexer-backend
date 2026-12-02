@@ -25,6 +25,7 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 			if err != nil {
 				return err
 			}
+			claimTokenDeferredKeys(result, &reconciled)
 			normalized = append(normalized, result)
 		}
 		if checkpointReadHook != nil {

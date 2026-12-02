@@ -119,7 +119,9 @@ func (os *OperationStore) GetOperation(bt types.BridgeType, dir types.Direction,
 	return &op, nil
 }
 
-// UpdateOperationCompletion transitions a pending operation to completed.
+// UpdateOperationCompletion completes an operation from a destination event,
+// or records a deferred completion when the operation is not stored yet, in
+// one retried transaction (see applyCompletion).
 func (os *OperationStore) UpdateOperationCompletion(
 	bt types.BridgeType,
 	dir types.Direction,
@@ -128,59 +130,11 @@ func (os *OperationStore) UpdateOperationCompletion(
 	destTxHash string,
 	completionTime time.Time,
 ) error {
-	var op *types.BridgeOperation
-	var err error
-	if bt == types.BridgeTypeToken {
-		op, err = os.getTokenOperationByDestToken(dir, nonce, "")
-	} else {
-		op, err = os.GetOperation(bt, dir, nonce)
-	}
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("get operation: %w", err)
-		}
-
-		// Operation not found — persist completion for deferred reconciliation
-		// when the source-side op is indexed later.
-		if recErr := os.recordDeferredCompletion(bt, dir, nonce, nil, nil, destBlock, destTxHash, completionTime); recErr != nil {
-			return fmt.Errorf("record deferred completion: %w", recErr)
-		}
-
-		// Keep best-effort destination-side bridge-state updates for native and
-		// message bridges so sync visibility isn't lost during initial races.
-		if os.bridgeStateStore != nil && bt != types.BridgeTypeToken {
-			os.updateDestBridgeStateFallback(bt, dir, nonce, destBlock, destTxHash, completionTime)
-		}
-		return nil
-	}
-
-	oldStatus := op.Status
-	op.DestBlockHeight = &destBlock
-	op.DestTxHash = &destTxHash
-	op.CompletionTimestamp = &completionTime
-	op.Status = types.StatusCompleted
-
-	opKey := operationKeyForOp(op)
-	oldIdxKey := statusIndexKeyForOp(oldStatus, op)
-	newIdxKey := statusIndexKeyForOp(types.StatusCompleted, op)
-
-	writeOps := []WriteOp{
-		{Key: opKey, Value: op},
-		{Key: oldIdxKey, Value: nil}, // delete old index
-		{Key: newIdxKey, Value: []byte{}},
-	}
-
-	if os.bridgeStateStore != nil {
-		destStateOps, err := os.bridgeStateStore.BuildDestStateWriteOps(op, destBlock, destTxHash, completionTime, op.Root)
-		if err != nil {
-			return fmt.Errorf("build dest state write ops: %w", err)
-		}
-		writeOps = append(writeOps, destStateOps...)
-	}
-
-	return os.store.BatchWrite(writeOps)
+	return os.ApplyDestinationCompletions([]DestinationCompletion{{BridgeType: bt, Direction: dir, Nonce: nonce, DestBlock: destBlock, DestTxHash: destTxHash, CompletedAt: completionTime}})
 }
 
+// UpdateTokenOperationCompletionByDestToken is UpdateOperationCompletion for
+// the token pair of a nonce whose destination token is destToken.
 func (os *OperationStore) UpdateTokenOperationCompletionByDestToken(
 	dir types.Direction,
 	nonce uint64,
@@ -189,44 +143,8 @@ func (os *OperationStore) UpdateTokenOperationCompletionByDestToken(
 	destTxHash string,
 	completionTime time.Time,
 ) error {
-	op, err := os.getTokenOperationByDestToken(dir, nonce, destToken)
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		dst := normalizeTokenKeyPart(destToken)
-		if recErr := os.recordDeferredCompletion(types.BridgeTypeToken, dir, nonce, nil, &dst, destBlock, destTxHash, completionTime); recErr != nil {
-			return fmt.Errorf("record token deferred completion: %w", recErr)
-		}
-		if os.bridgeStateStore != nil {
-			os.updateTokenDestBridgeStateFallback(dir, nonce, dst, destBlock, destTxHash, completionTime)
-		}
-		return nil
-	}
-
-	oldStatus := op.Status
-	op.DestBlockHeight = &destBlock
-	op.DestTxHash = &destTxHash
-	op.CompletionTimestamp = &completionTime
-	op.Status = types.StatusCompleted
-
-	opKey := operationKeyForOp(op)
-	oldIdxKey := statusIndexKeyForOp(oldStatus, op)
-	newIdxKey := statusIndexKeyForOp(types.StatusCompleted, op)
-
-	writeOps := []WriteOp{
-		{Key: opKey, Value: op},
-		{Key: oldIdxKey, Value: nil},
-		{Key: newIdxKey, Value: []byte{}},
-	}
-	if os.bridgeStateStore != nil {
-		destStateOps, err := os.bridgeStateStore.BuildDestStateWriteOps(op, destBlock, destTxHash, completionTime, op.Root)
-		if err != nil {
-			return fmt.Errorf("build token dest state write ops: %w", err)
-		}
-		writeOps = append(writeOps, destStateOps...)
-	}
-	return os.store.BatchWrite(writeOps)
+	return os.ApplyDestinationCompletions([]DestinationCompletion{{BridgeType: types.BridgeTypeToken, Direction: dir, Nonce: nonce, DestToken: destToken,
+		DestBlock: destBlock, DestTxHash: destTxHash, CompletedAt: completionTime}})
 }
 
 // UpdateMessageDepositMirror mirrors Neo->EVM message nonce/root observed on
@@ -271,113 +189,14 @@ func (os *OperationStore) UpdateMessageDepositMirror(
 	})
 }
 
-func (os *OperationStore) updateTokenDestBridgeStateFallback(
-	dir types.Direction,
-	nonce uint64,
-	dstTokenNorm string,
-	destBlock uint64,
-	destTxHash string,
-	completionTime time.Time,
-) {
-	if dstTokenNorm == "" || dstTokenNorm == "unknown" {
-		return
-	}
-
-	srcChain, dstChain := "neo_n3", "neo_x"
-	if dir == types.DirectionWithdrawal {
-		srcChain, dstChain = "neo_x", "neo_n3"
-	}
-
-	srcToken, ok := os.inferTokenSourceForDirection(srcChain, dstChain, dstTokenNorm)
-	if !ok || srcToken == "" || srcToken == "unknown" {
-		return
-	}
-	dstToken := dstTokenNorm
-	instanceID := BuildInstanceID(string(types.BridgeTypeToken), srcChain, dstChain, &srcToken, &dstToken)
-	os.bridgeStateStore.ensureMetadata(instanceID, &types.BridgeOperation{
-		BridgeType:        types.BridgeTypeToken,
-		SourceChain:       srcChain,
-		DestinationChain:  dstChain,
-		TokenContract:     &srcToken,
-		DestTokenContract: &dstToken,
-	})
-
-	var current types.ChainState
-	if err := os.store.Get(bridgeDstPrefix+instanceID, &current); err == nil && nonce <= current.Nonce {
-		return
-	}
-	cs := BuildDestChainState(nonce, destBlock, destTxHash, completionTime, nil)
-	_ = os.store.Set(bridgeDstPrefix+instanceID, cs)
-}
-
-func (os *OperationStore) inferTokenSourceForDirection(srcChain, dstChain, dstTokenNorm string) (string, bool) {
-	states, err := os.bridgeStateStore.ListBridgeStates()
-	if err != nil {
-		return "", false
-	}
-
-	for _, st := range states {
-		if st.BridgeType != types.BridgeTypeToken || st.SrcToken == nil || st.DstToken == nil {
-			continue
-		}
-		if st.SrcChain == srcChain && st.DstChain == dstChain && normalizeTokenKeyPart(*st.DstToken) == dstTokenNorm {
-			return normalizeTokenKeyPart(*st.SrcToken), true
-		}
-	}
-
-	// infer from opposite direction when direct metadata doesn't exist yet
-	for _, st := range states {
-		if st.BridgeType != types.BridgeTypeToken || st.SrcToken == nil || st.DstToken == nil {
-			continue
-		}
-		if st.SrcChain == dstChain && st.DstChain == srcChain && normalizeTokenKeyPart(*st.SrcToken) == dstTokenNorm {
-			return normalizeTokenKeyPart(*st.DstToken), true
-		}
-	}
-	return "", false
-}
-
 func (os *OperationStore) getTokenOperationByDestToken(dir types.Direction, nonce uint64, destToken string) (*types.BridgeOperation, error) {
-	// Backward compatibility: legacy token key without pair suffix.
-	var legacy types.BridgeOperation
-	if err := os.store.Get(operationKey(types.BridgeTypeToken, dir, nonce), &legacy); err == nil {
-		if destToken == "" || normalizeTokenKeyPart(strVal(legacy.DestTokenContract)) == normalizeTokenKeyPart(destToken) {
-			return &legacy, nil
-		}
-	}
-
-	prefix := operationKey(types.BridgeTypeToken, dir, nonce) + ":"
-	var matches []types.BridgeOperation
-	if err := os.store.ScanPrefix(prefix, func(_ string, value []byte) error {
-		var op types.BridgeOperation
-		if err := json.Unmarshal(value, &op); err != nil {
-			return err
-		}
-		if destToken != "" && normalizeTokenKeyPart(strVal(op.DestTokenContract)) != normalizeTokenKeyPart(destToken) {
-			return nil
-		}
-		matches = append(matches, op)
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if len(matches) == 0 {
-		// Fallback for legacy/unscoped records where token fields were absent.
-		if destToken != "" {
-			return os.getTokenOperationByDestToken(dir, nonce, "")
-		}
-		return nil, ErrNotFound
-	}
-	if len(matches) == 1 {
-		return &matches[0], nil
-	}
-
-	for i := range matches {
-		if matches[i].Status != types.StatusCompleted {
-			return &matches[i], nil
-		}
-	}
-	return &matches[0], nil
+	var op *types.BridgeOperation
+	err := os.store.db.View(func(txn *badger.Txn) error {
+		var err error
+		op, err = tokenOperationByDestToken(txn, dir, nonce, destToken)
+		return err
+	})
+	return op, err
 }
 
 func strVal(v *string) string {
@@ -385,68 +204,6 @@ func strVal(v *string) string {
 		return ""
 	}
 	return *v
-}
-
-func (os *OperationStore) recordDeferredCompletion(
-	bt types.BridgeType,
-	dir types.Direction,
-	nonce uint64,
-	srcToken *string,
-	dstToken *string,
-	destBlock uint64,
-	destTxHash string,
-	completionTime time.Time,
-) error {
-	key := deferredCompletionKey(bt, dir, nonce, srcToken, dstToken)
-	var existing deferredCompletion
-	if err := os.store.Get(key, &existing); err == nil {
-		// Keep the newest completion record for this nonce.
-		if existing.DestBlock > destBlock {
-			return nil
-		}
-	} else if err != ErrNotFound {
-		return err
-	}
-
-	return os.store.Set(key, &deferredCompletion{
-		DestBlock:      destBlock,
-		DestTxHash:     destTxHash,
-		CompletionTime: completionTime,
-	})
-}
-
-// updateDestBridgeStateFallback updates the destination-side bridge state for
-// native and message bridges even when the source operation doesn't exist yet.
-// This prevents the race condition where the destination chain indexes
-// completion events before the source chain creates the pending operations.
-// Token bridges are excluded because the instance ID requires token addresses
-// that are not available without the source operation.
-func (os *OperationStore) updateDestBridgeStateFallback(
-	bt types.BridgeType,
-	dir types.Direction,
-	nonce uint64,
-	destBlock uint64,
-	destTxHash string,
-	completionTime time.Time,
-) {
-	src, dst := "neo_n3", "neo_x"
-	if dir == types.DirectionWithdrawal {
-		src, dst = dst, src
-	}
-	instanceID := BuildInstanceID(string(bt), src, dst, nil, nil)
-
-	os.bridgeStateStore.ensureMetadata(instanceID, nil)
-
-	// Read only the dest key — no risk of clobbering source state.
-	var current types.ChainState
-	if err := os.store.Get(bridgeDstPrefix+instanceID, &current); err == nil {
-		if nonce <= current.Nonce {
-			return
-		}
-	}
-
-	cs := BuildDestChainState(nonce, destBlock, destTxHash, completionTime, nil)
-	_ = os.store.Set(bridgeDstPrefix+instanceID, cs)
 }
 
 // ListOperations returns operations matching the filter.
