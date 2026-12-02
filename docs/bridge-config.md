@@ -8,7 +8,7 @@
 - **Persistence.** None. After a restart every read is `pending` until the first refresh.
 - **Unchanged endpoints.** `/health`, `/sync/instances` and every other endpoint are unchanged. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
 - **Calls per refresh.** With today's two token pairs:
-  - N3: 5 invocations (`getNativeBridge`, `getMessageBridge`, `getRegisteredTokens`, `getTokenBridge` × 2), plus `getblockcount` once per configured N3 endpoint.
+  - N3: 8 invocations (`getNativeBridge`, `getMessageBridge` with `isPaused`, `sendingIsPaused` and `executingIsPaused`, `getRegisteredTokens`, `getTokenBridge` × 2), plus `getblockcount` once per configured N3 endpoint.
   - Neo X: 9 calls (`eth_blockNumber`, `nativeBridge()`, `messageBridgeState()`, `executionManager()`, `registeredTokens(0..2)`, `tokenBridges` × 2).
   - Token `symbol()` and `decimals()`: read until known, so about 10 calls once per process.
 
@@ -23,7 +23,7 @@ Every section has a `read`.
 | `unavailable` | Never read successfully. `config` and `contract_state` are null. |
 | `pending` | No refresh has run yet. |
 
-`error` gives the latest failure: `rpc_error`, `reverted`, `fault`, `decode_error`, `height_unavailable` or `discovery_incomplete`. It never contains RPC text. A response that does not have the exact layout of the deployed contracts is a `decode_error` and is never partly read. The two Neo X message calls form one section, so they succeed or fail together. `chains.*.last_complete_success_at` is the last refresh in which every section of that chain was read.
+`error` gives the latest failure: `rpc_error`, `reverted`, `fault`, `decode_error`, `height_unavailable` or `discovery_incomplete`. It never contains RPC text. A response that does not have the exact layout of the deployed contracts is a `decode_error` and is never partly read. Each message section succeeds or fails as a whole: the two Neo X calls, and on N3 `getMessageBridge` with the three pause getters. A pause flag that cannot be read therefore never appears as `false`: the section is `stale` with its last good flags, or `unavailable` with `contract_state: null`. `chains.*.last_complete_success_at` is the last refresh in which every section of that chain was read.
 
 ## Snapshot guarantees
 
@@ -49,6 +49,16 @@ Every section has a `read`.
 - **Directions:**
   - N3: `deposit_state` and `neo_to_evm_state` are outgoing; `withdrawal_state` and `evm_to_neo_state` are incoming.
   - Neo X: the reverse.
+
+## Message pause flags
+
+`message.neo_n3.contract_state` and `message.neo_x.contract_state` carry the same three contract-read flags. They are independent; `/health` stays the pause and relay assessment.
+
+| Field | N3 getter | Neo X `messageBridgeState()` field | Blocks |
+| --- | --- | --- | --- |
+| `paused` | `isPaused()` | `paused` | Sending, and storing messages that arrive from the other chain. On N3 it also blocks execution; on Neo X it does not. |
+| `sending_paused` | `sendingIsPaused()` | `sendingPaused` | Sending from this chain only. |
+| `executing_paused` | `executingIsPaused()` | `executingPaused` | Executing messages that have arrived on this chain. Not a relay pause: arrival is governed by `paused`. |
 
 ## Token registries and pairs
 
