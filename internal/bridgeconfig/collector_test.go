@@ -469,9 +469,10 @@ func TestMetadataReadOnce(t *testing.T) {
 	}
 	before := f.n3Calls + f.neoXCalls
 	c.Refresh(context.Background())
-	// N3: native, message, registry, 2 pairs. Neo X: native, message (2),
-	// registry (2 tokens and its end), 2 pairs.
-	if got := f.n3Calls + f.neoXCalls - before; got != 5+8 {
+	// N3: native, message (getMessageBridge and 3 pause getters), registry,
+	// 2 pairs. Neo X: native, message (2), registry (2 tokens and its end),
+	// 2 pairs.
+	if got := f.n3Calls + f.neoXCalls - before; got != 8+8 {
 		t.Fatalf("calls per refresh with known metadata: %d", got)
 	}
 }
@@ -565,5 +566,63 @@ func TestAssessRequiresLatestAttempt(t *testing.T) {
 	}
 	if got, _ := assess(*p.NeoN3Token, strings.ToLower(*p.NeoXToken), p.NeoN3, p.NeoX, &s.Token.Registries, &s.Chains); got != "consistent" {
 		t.Fatal(got)
+	}
+}
+
+// The N3 message pause flags are read with getMessageBridge as one section:
+// independent values, and a flag that cannot be read never reads as false.
+func TestN3MessagePauseFlags(t *testing.T) {
+	halt := func(it stackitem.Item) n3Answer {
+		return n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{it}}}
+	}
+	t.Run("independent", func(t *testing.T) {
+		// Synthetic: sending paused only, and executing paused as the
+		// contracts' Integer 1 form; the bridge-wide flag stays false.
+		f := loadFake(t)
+		f.n3[n3Key(mainnetN3Message, "sendingIsPaused")] = halt(stackitem.NewBool(true))
+		f.n3[n3Key(mainnetN3Message, "executingIsPaused")] = halt(stackitem.Make(1))
+		c := newTestCollector(f)
+		c.Refresh(context.Background())
+		s := c.Snapshot().Message.NeoN3
+		if st := s.ContractState; s.Read.Status != "fresh" || st.Paused || !st.SendingPaused || !st.ExecutingPaused {
+			t.Fatalf("message: %s", mustJSON(t, s))
+		}
+	})
+	for _, method := range []string{"isPaused", "sendingIsPaused", "executingIsPaused"} {
+		for _, tc := range []struct {
+			name   string
+			answer n3Answer
+			want   string
+		}{
+			{"rpc error", n3Answer{err: errDown}, "rpc_error"},
+			{"fault", n3Answer{res: &result.Invoke{State: "FAULT"}}, "fault"},
+			{"integer 2", halt(stackitem.Make(2)), "decode_error"},
+			{"bytes", halt(stackitem.NewByteArray([]byte{0})), "decode_error"},
+			{"null", halt(stackitem.Null{}), "decode_error"},
+		} {
+			t.Run(method+" "+tc.name, func(t *testing.T) {
+				// Synthetic: one pause getter fails as given.
+				f := loadFake(t)
+				good := f.n3[n3Key(mainnetN3Message, method)]
+				f.n3[n3Key(mainnetN3Message, method)] = tc.answer
+				c := newTestCollector(f)
+				c.Refresh(context.Background())
+				s := c.Snapshot().Message.NeoN3
+				if s.Read.Status != "unavailable" || s.Read.Error != tc.want || s.ContractState != nil || s.Config != nil {
+					t.Fatalf("first refresh: %s", mustJSON(t, s))
+				}
+				// After a good read, a failure keeps the last good flags, stale.
+				f.n3[n3Key(mainnetN3Message, method)] = good
+				f.n3[n3Key(mainnetN3Message, "sendingIsPaused")] = halt(stackitem.NewBool(true))
+				c.Refresh(context.Background())
+				f.n3[n3Key(mainnetN3Message, method)] = tc.answer
+				c.Refresh(context.Background())
+				s = c.Snapshot().Message.NeoN3
+				if s.Read.Status != "stale" || s.Read.Error != tc.want || s.ContractState == nil || !s.ContractState.SendingPaused ||
+					!s.Read.LastAttemptAt.After(*s.Read.LastSuccessAt) {
+					t.Fatalf("after a good read: %s", mustJSON(t, s))
+				}
+			})
+		}
 	}
 }

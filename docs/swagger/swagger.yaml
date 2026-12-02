@@ -927,10 +927,23 @@ definitions:
         allOf:
         - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
         description: 'Incoming: messages relayed from Neo X.'
+      executing_paused:
+        description: |-
+          executingIsPaused(): messages arrived on N3 cannot be executed. Not a
+          relay pause: arrival (storeMessages) is governed by paused.
+        type: boolean
       neo_to_evm_state:
         allOf:
         - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
         description: 'Outgoing: messages sent from N3.'
+      paused:
+        description: |-
+          isPaused(): no message can be sent, stored (arrive from Neo X) or
+          executed on N3.
+        type: boolean
+      sending_paused:
+        description: 'sendingIsPaused(): no message can be sent from N3.'
+        type: boolean
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.MessageNeoXSection:
     properties:
@@ -954,14 +967,22 @@ definitions:
         - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
         description: 'Outgoing: messages sent from Neo X.'
       executing_paused:
+        description: |-
+          The executingPaused field: messages arrived on Neo X cannot be
+          executed. Not a relay pause.
         type: boolean
       neo_to_evm_state:
         allOf:
         - $ref: '#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState'
         description: 'Incoming: messages relayed from N3.'
       paused:
+        description: |-
+          The paused field (messageBridgePaused()): no message can be sent or
+          stored (arrive from N3) on Neo X. Execution is governed by
+          executing_paused alone.
         type: boolean
       sending_paused:
+        description: 'The sendingPaused field: no message can be sent from Neo X.'
         type: boolean
     type: object
   github_com_bane-labs_bridge-indexer-backend_internal_types.NativeBridgeConfigs:

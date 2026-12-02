@@ -1536,6 +1536,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "executing_paused": {
+                    "description": "executingIsPaused(): messages arrived on N3 cannot be executed. Not a\nrelay pause: arrival (storeMessages) is governed by paused.",
+                    "type": "boolean"
+                },
                 "neo_to_evm_state": {
                     "description": "Outgoing: messages sent from N3.",
                     "allOf": [
@@ -1543,6 +1547,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_bane-labs_bridge-indexer-backend_internal_types.ContractChainState"
                         }
                     ]
+                },
+                "paused": {
+                    "description": "isPaused(): no message can be sent, stored (arrive from Neo X) or\nexecuted on N3.",
+                    "type": "boolean"
+                },
+                "sending_paused": {
+                    "description": "sendingIsPaused(): no message can be sent from N3.",
+                    "type": "boolean"
                 }
             }
         },
@@ -1585,6 +1597,7 @@ const docTemplate = `{
                     ]
                 },
                 "executing_paused": {
+                    "description": "The executingPaused field: messages arrived on Neo X cannot be\nexecuted. Not a relay pause.",
                     "type": "boolean"
                 },
                 "neo_to_evm_state": {
@@ -1596,9 +1609,11 @@ const docTemplate = `{
                     ]
                 },
                 "paused": {
+                    "description": "The paused field (messageBridgePaused()): no message can be sent or\nstored (arrive from N3) on Neo X. Execution is governed by\nexecuting_paused alone.",
                     "type": "boolean"
                 },
                 "sending_paused": {
+                    "description": "The sendingPaused field: no message can be sent from Neo X.",
                     "type": "boolean"
                 }
             }

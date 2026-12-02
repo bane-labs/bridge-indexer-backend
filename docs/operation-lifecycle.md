@@ -520,7 +520,16 @@ Before this fix, a Neo X `NeoToEvmRootUpdate` processed before the N3 `MessageSe
 To restore the actual provenance of an affected stored state:
 
 1. Stop the server and back up the database (Badger allows one process).
-2. `bridge-indexer repair message-source-provenance` (dry run, read-only) prints the stored state and the planned one: `restored` from the stored N3 source operation at the same nonce (its N3 block, transaction and block time), or `marked_unavailable` (synthetic, root kept) when no such operation is stored, or when it has no root (as in live indexing, a rootless request does not replace a rooted state); `reason` says which. Nothing to repair is reported as such. The command refuses a `DB_PATH` that does not exist.
+2. `bridge-indexer repair message-source-provenance` (dry run, read-only) prints a diagnosis: the stored state (`before`), the planned one (`after`), `action`, `reason`, and `latest_stored_source_nonce`, the highest nonce among the stored N3 → Neo X message source operations.
+   - `restored`: from the stored N3 source operation at the same nonce (its N3 block, transaction and block time).
+   - `marked_unavailable`: synthetic, root kept, when no such operation is stored, or when it has no root (as in live indexing, a rootless request does not replace a rooted state).
+   - `none`: nothing to write. Either the state has source provenance, or it is already marked unavailable (for example by the live mirror since this fix) and still has no usable operation at its nonce.
+
+   When `latest_stored_source_nonce` is below the state's nonce, the latest N3 request (the one at the state's nonce) is not stored in the database, although earlier requests are. Its block and time stay unavailable, and another request's provenance is never used. Two causes are possible:
+   - **The N3 indexer has not reached the request yet** (the Neo X indexer saw its relay first). This is the common case and needs no action: start the server and let N3 indexing catch up (`GET /indexer/state`); live indexing stores the request and raises the source state with its evidence.
+   - **The request is missing from a range the N3 indexer has already passed.** Only then is the evidence genuinely absent. It can be restored once that request is stored, for example by recovery of its N3 range (not run by this command).
+
+   Run the preview with the server stopped: the read-only open does not take the database lock, so with the server running it may read a slightly stale view. It writes nothing either way. The command refuses a `DB_PATH` that does not exist.
 3. `bridge-indexer repair message-source-provenance --apply` writes only that one source state. The destination state, operations and lifecycle evidence are untouched. Restart the server.
 
 No chain RPC, scan or recovery is needed. Skipping the repair is safe: the API already reports the provenance as unavailable, and the next N3 message raises the source state with its own evidence. Rollback: restore the backup.

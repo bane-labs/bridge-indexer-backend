@@ -202,9 +202,18 @@ type MessageN3Section struct {
 	ContractState *MessageN3State `json:"contract_state" extensions:"x-nullable"`
 }
 
-// MessageN3State is the contract-read state of the N3 message bridge. Its
-// pause flags are not part of getMessageBridge (see /health).
+// MessageN3State is the contract-read state of the N3 message bridge:
+// getMessageBridge and the three pause getters, read together as one section.
+// The flags are independent; /health stays the pause assessment.
 type MessageN3State struct {
+	// isPaused(): no message can be sent, stored (arrive from Neo X) or
+	// executed on N3.
+	Paused bool `json:"paused"`
+	// sendingIsPaused(): no message can be sent from N3.
+	SendingPaused bool `json:"sending_paused"`
+	// executingIsPaused(): messages arrived on N3 cannot be executed. Not a
+	// relay pause: arrival (storeMessages) is governed by paused.
+	ExecutingPaused bool `json:"executing_paused"`
 	// Outgoing: messages sent from N3.
 	NeoToEvmState ContractChainState `json:"neo_to_evm_state"`
 	// Incoming: messages relayed from Neo X.
@@ -221,8 +230,14 @@ type MessageNeoXSection struct {
 
 // MessageNeoXState is the contract-read state of the Neo X message bridge.
 type MessageNeoXState struct {
-	Paused          bool `json:"paused"`
-	SendingPaused   bool `json:"sending_paused"`
+	// The paused field (messageBridgePaused()): no message can be sent or
+	// stored (arrive from N3) on Neo X. Execution is governed by
+	// executing_paused alone.
+	Paused bool `json:"paused"`
+	// The sendingPaused field: no message can be sent from Neo X.
+	SendingPaused bool `json:"sending_paused"`
+	// The executingPaused field: messages arrived on Neo X cannot be
+	// executed. Not a relay pause.
 	ExecutingPaused bool `json:"executing_paused"`
 	// Incoming: messages relayed from N3.
 	NeoToEvmState ContractChainState `json:"neo_to_evm_state"`

@@ -21,6 +21,7 @@ import (
 	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
+	"github.com/bane-labs/bridge-indexer-backend/pkg/n3"
 )
 
 const (
@@ -318,7 +319,9 @@ func (c *Collector) n3Native(ctx context.Context) (*types.NativeN3Config, *types
 
 // n3Message decodes getMessageBridge: [evmToNeoState, neoToEvmState,
 // config[sendingFee, maxMessageSize, maxNrMessages, executionManager,
-// executionWindowMilliseconds]].
+// executionWindowMilliseconds]], and reads isPaused, sendingIsPaused and
+// executingIsPaused. The section succeeds only when all four do: a flag that
+// cannot be read never reads as unpaused.
 func (c *Collector) n3Message(ctx context.Context) (*types.MessageConfig, *types.MessageN3State, string) {
 	it, code := c.n3Invoke(ctx, c.chains.N3Message, "getMessageBridge")
 	if code != "" {
@@ -338,6 +341,20 @@ func (c *Collector) n3Message(ctx context.Context) (*types.MessageConfig, *types
 		return nil, nil, errDecode
 	}
 	cfg.ExecutionWindow = types.ExecutionWindow{Value: window.String(), Unit: "milliseconds"}
+	for _, f := range []struct {
+		method string
+		flag   *bool
+	}{{"isPaused", &state.Paused}, {"sendingIsPaused", &state.SendingPaused}, {"executingIsPaused", &state.ExecutingPaused}} {
+		it, code := c.n3Invoke(ctx, c.chains.N3Message, f.method)
+		if code != "" {
+			return nil, nil, code
+		}
+		v, ok := n3.Bool(it)
+		if !ok {
+			return nil, nil, errDecode
+		}
+		*f.flag = v
+	}
 	return cfg, state, ""
 }
 

@@ -7,7 +7,7 @@
    "last_complete_success_at": "2026-12-02T10:01:00Z",
    "as_of": {
     "chain": "neo_n3",
-    "height": 15383750,
+    "height": 15387447,
     "height_kind": "at_least"
    }
   },
@@ -16,7 +16,7 @@
    "last_complete_success_at": "2026-12-02T10:02:00Z",
    "as_of": {
     "chain": "neo_x",
-    "height": 8476172,
+    "height": 8477502,
     "height_kind": "block"
    }
   }
@@ -30,7 +30,7 @@
     "last_success_at": "2026-12-02T10:01:00Z",
     "as_of": {
      "chain": "neo_n3",
-     "height": 15383750,
+     "height": 15387447,
      "height_kind": "at_least"
     }
    },
@@ -109,7 +109,7 @@
     "last_success_at": "2026-12-02T10:02:00Z",
     "as_of": {
      "chain": "neo_x",
-     "height": 8476172,
+     "height": 8477502,
      "height_kind": "block"
     }
    },
@@ -169,7 +169,7 @@
     "last_success_at": "2026-12-02T10:01:00Z",
     "as_of": {
      "chain": "neo_n3",
-     "height": 15383750,
+     "height": 15387447,
      "height_kind": "at_least"
     }
    },
@@ -193,6 +193,9 @@
     }
    },
    "contract_state": {
+    "paused": false,
+    "sending_paused": false,
+    "executing_paused": false,
     "neo_to_evm_state": {
      "nonce": 12,
      "root": "0x2462a6e5b6fee1af70d96358e36eb868c5e181fa9ccd02440c179215b9feb55c"
@@ -211,7 +214,7 @@
     "last_success_at": "2026-12-02T10:02:00Z",
     "as_of": {
      "chain": "neo_x",
-     "height": 8476172,
+     "height": 8477502,
      "height_kind": "block"
     }
    },
@@ -259,7 +262,7 @@
      "last_success_at": "2026-12-02T10:01:00Z",
      "as_of": {
       "chain": "neo_n3",
-      "height": 15383750,
+      "height": 15387447,
       "height_kind": "at_least"
      }
     },
@@ -278,7 +281,7 @@
      "last_success_at": "2026-12-02T10:02:00Z",
      "as_of": {
       "chain": "neo_x",
-      "height": 8476172,
+      "height": 8477502,
       "height_kind": "block"
      }
     },
@@ -304,7 +307,7 @@
       "last_success_at": "2026-12-02T10:01:00Z",
       "as_of": {
        "chain": "neo_n3",
-       "height": 15383750,
+       "height": 15387447,
        "height_kind": "at_least"
       }
      },
@@ -368,7 +371,7 @@
       "last_success_at": "2026-12-02T10:02:00Z",
       "as_of": {
        "chain": "neo_x",
-       "height": 8476172,
+       "height": 8477502,
        "height_kind": "block"
       }
      },
@@ -438,7 +441,7 @@
       "last_success_at": "2026-12-02T10:01:00Z",
       "as_of": {
        "chain": "neo_n3",
-       "height": 15383750,
+       "height": 15387447,
        "height_kind": "at_least"
       }
      },
@@ -502,7 +505,7 @@
       "last_success_at": "2026-12-02T10:02:00Z",
       "as_of": {
        "chain": "neo_x",
-       "height": 8476172,
+       "height": 8477502,
        "height_kind": "block"
       }
      },
