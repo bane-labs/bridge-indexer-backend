@@ -606,6 +606,11 @@ definitions:
       dst_root:
         type: string
       dst_synthetic:
+        description: |-
+          The destination state is bookkeeping without an observed arrival (a
+          Neo X to N3 store-only or result message's own send, stored by a
+          version before #54): dst_block_number and dst_observed_at are absent,
+          and the status is unknown (MISSING_STATE), never synced.
         type: boolean
       dst_token:
         type: string

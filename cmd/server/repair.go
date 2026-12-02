@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -66,5 +67,90 @@ process. No chain RPC, scan or recovery is run.`,
 	}
 	source.Flags().BoolVar(&apply, "apply", false, "write the repaired state")
 	cmd.AddCommand(source)
+
+	var applyArrival bool
+	arrival := &cobra.Command{
+		Use:   "store-result-arrival",
+		Short: "Reconcile Neo X -> N3 store-only and result messages completed at send with their N3 arrival (#54)",
+		Long: `Versions before #54 stored Neo X -> N3 store-only and result messages completed
+when sent and raised a synthetic message|neo_x->neo_n3 destination state. This
+reads only the message withdrawal records and their lifecycle evidence and:
+- completes a message with stored N3 arrival evidence from that evidence
+  (transaction, block, time);
+- returns a message completed at send without arrival evidence to pending,
+  so its relay is counted (and alerted when overdue on proven N3 coverage);
+- replaces a synthetic destination state with the highest stored N3 arrival,
+  or marks it synthetic when none is stored.
+Lifecycle evidence, roots, identities and the result-message index are not
+written. Without --apply nothing is written; a second run reports nothing.
+Stop the server first: Badger allows one process. No chain RPC, scan or
+recovery is run.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+			cfg, err := loadConfig(viper.New(), logger)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(cfg.DBPath); err != nil {
+				return fmt.Errorf("DB_PATH %s: %w", cfg.DBPath, err) // never create an empty database
+			}
+			open := openStoreReadOnly
+			if applyArrival {
+				open = openStore
+			}
+			store, err := open(cfg.DBPath, logger)
+			if err != nil {
+				return fmt.Errorf("%w (stop the server first)", err)
+			}
+			defer func() { _ = store.Close() }()
+			opStore := datastore.NewOperationStore(store, nil)
+			r, err := opStore.RepairStoreResultArrival(applyArrival)
+			if err != nil {
+				return err
+			}
+			if r == nil {
+				fmt.Println("nothing to repair: every Neo X -> N3 store-only and result message matches its arrival evidence, and the destination state is not synthetic")
+				return nil
+			}
+			out, err := json.MarshalIndent(r, "", "  ")
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(out))
+			// Alert preview: every not_arrived message older than the
+			// message stuck threshold is marked stuck and alerted at the
+			// first stuck check on proven, current N3 coverage (unless paused).
+			threshold := cfg.StuckThresholdMessage
+			if threshold == 0 {
+				threshold = cfg.StuckThreshold
+			}
+			cov, err := opStore.DestinationCoverage("neo_n3")
+			if err != nil {
+				return err
+			}
+			notArrived, late := 0, 0
+			for _, m := range r.Messages {
+				if m.Reason == "not_arrived" {
+					notArrived++
+					if time.Since(m.SentAt) > threshold {
+						late++
+					}
+				}
+			}
+			if notArrived > 0 {
+				if cov.Proven {
+					fmt.Printf("%d not_arrived, %d older than the message stuck threshold (%s). N3 coverage is proven: after --apply and a restart, expect up to %d stuck alerts at once at the first stuck check (none while messaging is paused); health stays degraded (operations_stuck) until they are relayed.\n", notArrived, late, threshold, late)
+				} else {
+					fmt.Printf("%d not_arrived. N3 coverage is not proven (%s): they are reported unverified, with no alert, until it is.\n", notArrived, cov.Reason)
+				}
+			}
+			if !applyArrival {
+				fmt.Println("dry run: re-run with --apply to write these changes")
+			}
+			return nil
+		},
+	}
+	arrival.Flags().BoolVar(&applyArrival, "apply", false, "write the repaired records and state")
+	cmd.AddCommand(arrival)
 	return cmd
 }

@@ -280,9 +280,10 @@ func TestSyncComputer_SyntheticDestination(t *testing.T) {
 			BridgeType: types.BridgeTypeMessage, SrcChain: "neo_x", DstChain: "neo_n3",
 			SourceState: &side, DestState: &dest,
 		}
+		// Bookkeeping from the source transaction is not arrival: never synced.
 		got := (&SyncComputer{}).computeOne(state)
-		if got.Status != types.DirectionalSyncStatusSynced || !got.DstSynthetic ||
-			got.DstBlockNumber != nil || got.DstObservedAt != nil || got.SrcObservedAt == nil {
+		if got.Status != types.DirectionalSyncStatusUnknown || got.Reason != types.DirectionalSyncReasonMissingState || !got.DstSynthetic ||
+			got.DstBlockNumber != nil || got.DstObservedAt != nil || got.SrcObservedAt == nil || *got.DstNonce != 3 {
 			t.Fatalf("marked=%v: unexpected synthetic observation: %+v", marked, got)
 		}
 	}

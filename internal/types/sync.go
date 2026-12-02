@@ -46,6 +46,10 @@ type DirectionalInstanceSync struct {
 	// (e.g. mirrored from the destination): src_block_number and
 	// src_observed_at are absent, not zero.
 	SrcSynthetic bool `json:"src_synthetic,omitempty"`
+	// The destination state is bookkeeping without an observed arrival (a
+	// Neo X to N3 store-only or result message's own send, stored by a
+	// version before #54): dst_block_number and dst_observed_at are absent,
+	// and the status is unknown (MISSING_STATE), never synced.
 	DstSynthetic bool `json:"dst_synthetic,omitempty"`
 	// Side metadata is present only when the corresponding state has been observed.
 	SrcBlockNumber *uint64               `json:"src_block_number,omitempty"`

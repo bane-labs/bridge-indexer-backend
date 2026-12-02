@@ -22,20 +22,27 @@ func (s *Store) SaveNeoXLifecycleCheckpoint(state *types.IndexerState, ops []*ty
 	if state.Chain != "neo_x" {
 		return fmt.Errorf("unexpected lifecycle checkpoint chain %q", state.Chain)
 	}
-	writeOps := []WriteOp{{Key: indexerStateKey(state.Chain), Value: state}}
-	for _, op := range ops {
-		normalized, err := s.reconcileDeferredCompletion(op, &writeOps)
-		if err != nil {
-			return err
-		}
-		if normalized.Status == types.StatusPending && s.operationAlreadyAdvanced(operationKeyForOp(normalized)) {
-			continue
-		}
-		writeOps = append(writeOps, WriteOp{Key: operationKeyForOp(normalized), Value: normalized},
-			WriteOp{Key: statusIndexKeyForOp(normalized.Status, normalized), Value: []byte{}})
-	}
-	writeOps = append(writeOps, extra...)
 	return retryLifecycleWrite(s.db, func(txn *badger.Txn) error {
+		// Deferred completions and advanced records are read in this
+		// transaction: a destination completion committed meanwhile (the
+		// N3 arrival of this message) conflicts it, and the retry applies it.
+		get := txnGetter(txn)
+		writeOps := []WriteOp{{Key: indexerStateKey(state.Chain), Value: state}}
+		for _, op := range ops {
+			normalized, err := reconcileDeferredCompletionWith(get, op, &writeOps)
+			if err != nil {
+				return err
+			}
+			if normalized.Status == types.StatusPending && operationAdvanced(get, operationKeyForOp(normalized)) {
+				continue
+			}
+			writeOps = append(writeOps, WriteOp{Key: operationKeyForOp(normalized), Value: normalized},
+				WriteOp{Key: statusIndexKeyForOp(normalized.Status, normalized), Value: []byte{}})
+		}
+		writeOps = append(writeOps, extra...)
+		if checkpointReadHook != nil {
+			checkpointReadHook(state.Chain)
+		}
 		if err := writeLifecycleObservations(txn, observations); err != nil {
 			return err
 		}
@@ -149,21 +156,47 @@ func (s *Store) SaveIndexerStateWithOperationsAndExtra(state *types.IndexerState
 // with a completed or stuck status. This prevents re-indexing from overwriting
 // completion data with a fresh pending operation.
 func (s *Store) operationAlreadyAdvanced(opKey string) bool {
+	return operationAdvanced(s.Get, opKey)
+}
+
+func operationAdvanced(get getter, opKey string) bool {
 	var existing types.BridgeOperation
-	if err := s.Get(opKey, &existing); err != nil {
+	if err := get(opKey, &existing); err != nil {
 		return false
 	}
 	return existing.Status == types.StatusCompleted || existing.Status == types.StatusStuck
 }
 
 func (s *Store) reconcileDeferredCompletion(op *types.BridgeOperation, writeOps *[]WriteOp) (*types.BridgeOperation, error) {
+	return reconcileDeferredCompletionWith(s.Get, op, writeOps)
+}
+
+// checkpointReadHook, when set (tests only), runs inside a live checkpoint
+// transaction after its reads and before its writes, so a test can commit the
+// other chain's write at exactly that point. Package-level: tests that set
+// it must not run in parallel.
+var checkpointReadHook func(chain string)
+
+// getter reads a stored value: Store.Get, or n3Read in a transaction, where
+// the read joins the transaction's conflict set.
+type getter func(key string, dest any) error
+
+// txnGetter reads inside txn, so a concurrent commit to a key read here
+// aborts txn with a conflict (retried by retryLifecycleWrite).
+func txnGetter(txn *badger.Txn) getter {
+	return func(key string, dest any) error { return n3Read(txn, key, dest) }
+}
+
+// reconcileDeferredCompletionWith completes a pending source operation from
+// the destination completion recorded before it was stored.
+func reconcileDeferredCompletionWith(get getter, op *types.BridgeOperation, writeOps *[]WriteOp) (*types.BridgeOperation, error) {
 	if op.Status != types.StatusPending {
 		return op, nil
 	}
 
 	var deferred deferredCompletion
 	dcKey := deferredCompletionKey(op.BridgeType, op.Direction, op.Nonce, op.TokenContract, op.DestTokenContract)
-	if err := s.Get(dcKey, &deferred); err != nil {
+	if err := get(dcKey, &deferred); err != nil {
 		// Backward compatibility for previously unscoped token deferred records.
 		if op.BridgeType == types.BridgeTypeToken {
 			fallbackKeys := []string{
@@ -172,7 +205,7 @@ func (s *Store) reconcileDeferredCompletion(op *types.BridgeOperation, writeOps 
 			}
 			found := false
 			for _, k := range fallbackKeys {
-				if legacyErr := s.Get(k, &deferred); legacyErr == nil {
+				if legacyErr := get(k, &deferred); legacyErr == nil {
 					dcKey = k
 					found = true
 					break
@@ -204,7 +237,7 @@ func (s *Store) reconcileDeferredCompletion(op *types.BridgeOperation, writeOps 
 
 	instanceID := InstanceIDFromOperation(&normalized)
 	var existingMeta types.DirectionalBridgeState
-	if err := s.Get(bridgeStateKey(instanceID), &existingMeta); err == ErrNotFound {
+	if err := get(bridgeStateKey(instanceID), &existingMeta); err == ErrNotFound {
 		*writeOps = append(*writeOps, WriteOp{
 			Key: bridgeStateKey(instanceID),
 			Value: &types.DirectionalBridgeState{
@@ -222,7 +255,7 @@ func (s *Store) reconcileDeferredCompletion(op *types.BridgeOperation, writeOps 
 
 	next := BuildDestChainState(normalized.Nonce, deferred.DestBlock, deferred.DestTxHash, deferred.CompletionTime, normalized.Root)
 	var currentDst types.ChainState
-	if err := s.Get(bridgeDstPrefix+instanceID, &currentDst); err != nil || shouldReplaceChainState(&currentDst, next) {
+	if err := get(bridgeDstPrefix+instanceID, &currentDst); err != nil || shouldReplaceChainState(&currentDst, next) {
 		*writeOps = append(*writeOps, WriteOp{
 			Key:   bridgeDstPrefix + instanceID,
 			Value: next,

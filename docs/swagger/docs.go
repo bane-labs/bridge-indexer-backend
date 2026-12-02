@@ -1087,6 +1087,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "dst_synthetic": {
+                    "description": "The destination state is bookkeeping without an observed arrival (a\nNeo X to N3 store-only or result message's own send, stored by a\nversion before #54): dst_block_number and dst_observed_at are absent,\nand the status is unknown (MISSING_STATE), never synced.",
                     "type": "boolean"
                 },
                 "dst_token": {

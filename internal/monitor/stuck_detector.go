@@ -124,9 +124,13 @@ func (d *StuckDetector) Check(ctx context.Context) error {
 
 		stuckOp := op
 		// The legacy stuck status is kept for every overdue operation.
-		if err := d.opStore.MarkStuck(op.BridgeType, op.Direction, op.Nonce); err != nil {
+		marked, err := d.opStore.MarkStuck(op.BridgeType, op.Direction, op.Nonce)
+		if err != nil {
 			d.logger.Error("Failed to mark stuck", "nonce", op.Nonce, "error", err)
 			continue
+		}
+		if !marked {
+			continue // completed (arrived) since it was classified: nothing owed
 		}
 		attrs := []any{"bridge_type", op.BridgeType, "direction", op.Direction, "nonce", op.Nonce, "age", now.Sub(op.Timestamp).String()}
 		switch class {

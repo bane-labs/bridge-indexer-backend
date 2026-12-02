@@ -327,13 +327,8 @@ func (p *NeoXEventProcessorImpl) handleMessageSend(log ethtypes.Log, blockTime t
 		Status:            types.StatusPending,
 		AMBMessageType:    ambType,
 	}
-	// STORE_ONLY and RESULT messages do not use the N3 Execution completion path for
-	// NeoX→N3 withdrawals (see bridge-evm AMBTypes.MessageType).
-	if types.MessageAMBTypeSkipsNeoXWithdrawalDest(ambType) {
-		op.Status = types.StatusCompleted
-		ct := blockTime
-		op.CompletionTimestamp = &ct
-	}
+	// STORE_ONLY and RESULT messages never execute: they stay pending until
+	// their N3 arrival (Store) completes them, like any other relay.
 	return op, nil
 }
 

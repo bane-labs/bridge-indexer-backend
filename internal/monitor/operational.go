@@ -368,10 +368,9 @@ func (m *OperationalHealthMonitor) evaluate(ctx context.Context, now time.Time) 
 	// Relay obligations, from lifecycle evidence. An operation that has not
 	// arrived is in the legacy pending or stuck status (a legacy completion
 	// needs a destination event), so the status index bounds the candidates;
-	// arrival itself is read from the settlement evidence. Exception: Neo X
-	// to N3 store-only and result messages are stored completed when sent
-	// (no execution expected), so they are never candidates and an unrelayed
-	// one is not counted.
+	// arrival itself is read from the settlement evidence. Neo X to N3
+	// store-only and result messages included: they stay pending until
+	// their N3 arrival completes them (#54).
 	destComplete := func(dst string) bool { return proven[dst] && indexing[dst] == "current" }
 	for i := range h.Bridges {
 		b := &h.Bridges[i]

@@ -653,22 +653,35 @@ func (os *OperationStore) DeleteOperation(bt types.BridgeType, dir types.Directi
 	})
 }
 
-func (os *OperationStore) MarkStuck(bt types.BridgeType, dir types.Direction, nonce uint64) error {
-	op, err := os.GetOperation(bt, dir, nonce)
+// MarkStuck moves a pending operation to stuck and reports whether it did.
+// The status is re-read in the write transaction: a completion committed
+// since the caller classified the operation (an arrival indexed meanwhile)
+// is never overwritten, and conflicts retry.
+func (os *OperationStore) MarkStuck(bt types.BridgeType, dir types.Direction, nonce uint64) (bool, error) {
+	found, err := os.GetOperation(bt, dir, nonce)
 	if err != nil {
-		return err
+		return false, err
 	}
-
-	oldStatus := op.Status
-	op.Status = types.StatusStuck
-
-	opKey := operationKeyForOp(op)
-	oldIdxKey := statusIndexKeyForOp(oldStatus, op)
-	newIdxKey := statusIndexKeyForOp(types.StatusStuck, op)
-
-	return os.store.BatchWrite([]WriteOp{
-		{Key: opKey, Value: op},
-		{Key: oldIdxKey, Value: nil},
-		{Key: newIdxKey, Value: []byte{}},
+	opKey := operationKeyForOp(found)
+	marked := false
+	err = retryLifecycleWrite(os.store.db, func(txn *badger.Txn) error {
+		marked = false
+		var op types.BridgeOperation
+		if err := n3Read(txn, opKey, &op); err != nil {
+			return err
+		}
+		if op.Status != types.StatusPending {
+			return nil
+		}
+		if err := txn.Delete([]byte(statusIndexKeyForOp(op.Status, &op))); err != nil {
+			return err
+		}
+		op.Status = types.StatusStuck
+		if err := n3Set(txn, opKey, &op); err != nil {
+			return err
+		}
+		marked = true
+		return n3Set(txn, statusIndexKeyForOp(types.StatusStuck, &op), []byte{})
 	})
+	return marked, err
 }

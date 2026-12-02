@@ -137,9 +137,9 @@ func TestRelayMessages(t *testing.T) {
 	executable := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 1, 3*time.Hour, types.StatusPending)
 	f.fact(executable, datastore.FactSettlement, "neo_n3", "")
 	f.fact(executable, datastore.FactMessageType, "neo_x", "execute")
-	// The indexer stores Neo X to N3 store-only messages completed when sent:
-	// never a candidate (an unrelayed one is not counted; see the README).
-	store := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 2, 3*time.Hour, types.StatusCompleted)
+	// An arrived Neo X to N3 store-only message owes nothing, even before its
+	// arrival completes the legacy record.
+	store := f.op(types.BridgeTypeMessage, types.DirectionWithdrawal, 2, 3*time.Hour, types.StatusPending)
 	f.fact(store, datastore.FactSettlement, "neo_n3", "")
 	f.fact(store, datastore.FactMessageType, "neo_x", "store")
 	result := f.op(types.BridgeTypeMessage, types.DirectionDeposit, 3, 3*time.Hour, types.StatusPending)
@@ -275,5 +275,82 @@ func TestRelayPausedOverdueNotAlerted(t *testing.T) {
 	}
 	if len(g.alerts.alerts) != 0 {
 		t.Fatalf("paused pair alerted: %+v", g.alerts.alerts)
+	}
+}
+
+// Neo X to N3 store-only and result messages are relays like any other
+// (#54): pending until they arrive, then final; they never execute. In
+// flight, unverified, overdue (marked and alerted), paused (no alert) and
+// arrived, for both kinds.
+func TestRelayStoreOnlyAndResultMessages(t *testing.T) {
+	for _, kind := range []string{types.AMBMessageTypeStoreOnly, types.AMBMessageTypeResult} {
+		t.Run(kind, func(t *testing.T) {
+			f := newRelayFixture(t)
+			f.stuck.SetPaused(f.m.OperationPaused)
+			w := types.DirectionWithdrawal
+			sent := func(nonce uint64, age time.Duration) *types.BridgeOperation {
+				op := f.op(types.BridgeTypeMessage, w, nonce, age, types.StatusPending)
+				k := kind
+				op.AMBMessageType = &k
+				if err := f.opStore.SaveOperation(op); err != nil {
+					t.Fatal(err)
+				}
+				return op
+			}
+			sent(1, 2*time.Minute) // in flight
+			sent(2, 3*time.Hour)   // late
+			arrived := sent(3, 3*time.Hour)
+			f.fact(arrived, datastore.FactSettlement, "neo_n3", "")
+
+			// N3 history not verified: arrival of the late one is unknown.
+			h := f.eval()
+			if r := f.relay(h, messageIdx, w); r != (types.RelayCounts{Awaiting: 1, Unverified: 1}) {
+				t.Fatalf("unverified: %+v", r)
+			}
+			if err := f.stuck.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.alerts.alerts) != 0 {
+				t.Fatalf("unverified alerted: %+v", f.alerts.alerts)
+			}
+
+			// Verified N3 history, Neo X sending paused: overdue, not alerted.
+			f.proveCoverage("neo_n3", 2400)
+			f.flags["neo_x"][flagSending] = true
+			if r := f.relay(f.eval(), messageIdx, w); r != (types.RelayCounts{Awaiting: 1, Overdue: 1}) {
+				t.Fatalf("paused: %+v", r)
+			}
+			if err := f.stuck.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.alerts.alerts) != 0 {
+				t.Fatalf("paused alerted: %+v", f.alerts.alerts)
+			}
+
+			// Unpaused: overdue, marked stuck and alerted once.
+			f.flags["neo_x"][flagSending] = false
+			expect(t, f.eval(), types.OperationalDegraded, "operations_stuck")
+			if err := f.stuck.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.alerts.alerts) != 1 || f.alerts.alerts[0].Operation.Nonce != 2 {
+				t.Fatalf("alerts: %+v", f.alerts.alerts)
+			}
+			if op, _ := f.opStore.GetOperation(types.BridgeTypeMessage, w, 2); op.Status != types.StatusStuck {
+				t.Fatalf("late: %s", op.Status)
+			}
+			if op, _ := f.opStore.GetOperation(types.BridgeTypeMessage, w, 3); op.Status != types.StatusPending {
+				t.Fatalf("arrived marked: %s", op.Status)
+			}
+
+			// Its arrival ends the obligation, whatever its legacy status.
+			late, _ := f.opStore.GetOperation(types.BridgeTypeMessage, w, 2)
+			f.fact(late, datastore.FactSettlement, "neo_n3", "")
+			h = f.eval()
+			expect(t, h, types.OperationalHealthy)
+			if r := f.relay(h, messageIdx, w); r != (types.RelayCounts{Awaiting: 1}) {
+				t.Fatalf("after arrival: %+v", r)
+			}
+		})
 	}
 }

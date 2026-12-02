@@ -15,16 +15,21 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 	if state.Chain != "neo_n3" {
 		return fmt.Errorf("unexpected checkpoint chain %q", state.Chain)
 	}
-	var reconciled []WriteOp
-	normalized := make([]*types.BridgeOperation, 0, len(ops))
-	for _, op := range ops {
-		result, err := s.reconcileDeferredCompletion(op, &reconciled)
-		if err != nil {
-			return err
-		}
-		normalized = append(normalized, result)
-	}
 	return retryLifecycleWrite(s.db, func(txn *badger.Txn) error {
+		// Deferred completions are read in this transaction: one committed
+		// meanwhile by the Neo X indexer conflicts it, and the retry applies it.
+		var reconciled []WriteOp
+		normalized := make([]*types.BridgeOperation, 0, len(ops))
+		for _, op := range ops {
+			result, err := reconcileDeferredCompletionWith(txnGetter(txn), op, &reconciled)
+			if err != nil {
+				return err
+			}
+			normalized = append(normalized, result)
+		}
+		if checkpointReadHook != nil {
+			checkpointReadHook(state.Chain)
+		}
 		if err := writeLifecycleObservations(txn, observations); err != nil {
 			return err
 		}
@@ -53,6 +58,13 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 			if obs.Fact == FactSettlement {
 				if err := n3ReceivedState(txn, obs); err != nil {
 					return err
+				}
+				if final, err := arrivalCompletes(txn, obs); err != nil {
+					return err
+				} else if final {
+					if err := n3LegacyCompletion(txn, obs); err != nil {
+						return err
+					}
 				}
 			}
 			if obs.Fact == FactDistribution || obs.Fact == FactClaim || obs.Fact == FactExecution {
@@ -125,7 +137,8 @@ func n3ReceivedState(txn *badger.Txn, obs LifecycleObservation) error {
 	var current types.ChainState
 	if err := n3Read(txn, bridgeDstPrefix+instance, &current); err != nil && err != ErrNotFound {
 		return err
-	} else if err == nil && !(current.Synthetic && current.Nonce == next.Nonce) && !shouldReplaceChainState(&current, next) {
+	} else if err == nil && !current.Synthetic && !shouldReplaceChainState(&current, next) {
+		// Verified arrival replaces synthetic bookkeeping at any nonce.
 		return nil
 	}
 	return n3Set(txn, bridgeDstPrefix+instance, next)
