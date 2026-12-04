@@ -28,6 +28,15 @@ Mainnet state read on 2026-11-30 (token `decimals()`, N3 `getNativeBridge`/`getT
 
 The values apply in both directions and live in `internal/types/amount_format.go`, keyed by bridge type, source chain and exact token pair. The native entry assumes GAS on both chains, which holds for every network the bridge runs on.
 
+## Pairs not in the table
+
+A token pair without an entry, for example one registered after this table was written, gets its `amount_decimals` from contract-read state (#68).
+- **Source:** the bridge configuration collector (`GET /bridges/config`) reads each side's token `decimals()` and `decimalScalingFactor`. The event decimals are `decimals − factor`.
+- **When it applies:** only when both sides name each other and both chains give the same value. Otherwise `amount_format` stays absent.
+- **No display precision:** a derived format never has `display_precision`, which remains a configured decision, so clients show the exact value.
+- **No chain call on requests:** both values are fixed at registration (the factor has no setter), so the last values read serve.
+- **Table entries win:** a pair in the table keeps its entry. For GAS, NEO and NDMEME the derived values equal the table.
+
 ## Display precision
 
 Display precision is a presentation decision, not a chain fact. The table only sets one where history shows it loses nothing. A scan of every Neo X bridge amount event up to block 8,460,595 counted the fractional digits each historical amount needs, in shared units:
