@@ -247,6 +247,8 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		NeoXBlock: neoxClient.BlockNumber, N3Bridge: n3Bridge, N3Message: n3Message,
 		NeoXBridge: common.HexToAddress(cfg.NeoXTokenBridge), NeoXMessage: common.HexToAddress(cfg.NeoXMessageBridge),
 	}, logger)
+	n3Indexer.SetConfigChangeNotifier(bridgeConfig.Notify)
+	neoxIndexer.SetConfigChangeNotifier(bridgeConfig.Notify)
 
 	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, bridgeConfig, logger)
 	server := &http.Server{

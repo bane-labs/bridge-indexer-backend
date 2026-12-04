@@ -4,7 +4,7 @@
 
 ## Refresh
 
-- **Schedule.** A collector refreshes an in-memory snapshot at startup and every 5 minutes. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
+- **Schedule.** A collector refreshes an in-memory snapshot at startup, every 5 minutes, and as soon as an indexer decodes a configuration event of a watched contract (#68): a token registration, a pause or unpause, or a configuration change. On N3 that is `TokenRegister`, `NativeBridgeSet` and every `*Pause`, `*Unpause` and `*Change` notification; on Neo X, any log that is not a transfer, claim, root update, message, store, execution or `Fund` event. Event refreshes are coalesced and at least 15 seconds apart, and they read chain state like any other refresh. A newly registered token therefore appears once the indexer reaches its registration block, not up to 5 minutes later. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
 - **Persistence.** None. After a restart every read is `pending` until the first refresh.
 - **Unchanged endpoints.** `/health`, `/sync/instances` and every other endpoint are unchanged. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
 - **Calls per refresh.** With today's two token pairs:

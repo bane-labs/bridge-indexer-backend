@@ -30,6 +30,7 @@ const (
 	// RegistryBound is the most tokens enumerated per registry.
 	RegistryBound  = 64
 	attemptTimeout = 2 * time.Minute
+	notifyMinGap   = 15 * time.Second
 	neoXCoinDigits = 18 // Neo X native GAS, by definition of the native currency
 )
 
@@ -63,6 +64,9 @@ type Collector struct {
 	logger  *slog.Logger
 	now     func() time.Time
 	timeout time.Duration // per chain and refresh
+	// changed is signalled by Notify; capacity 1 coalesces signals.
+	changed chan struct{}
+	minGap  time.Duration // between refreshes a signal triggers
 
 	// Last good values with their read provenance; Refresh only.
 	st        types.BridgeConfig
@@ -75,6 +79,7 @@ type Collector struct {
 // New returns a collector whose snapshot is pending until the first Refresh.
 func New(chains Chains, logger *slog.Logger) *Collector {
 	c := &Collector{chains: chains, logger: logger, now: time.Now, timeout: attemptTimeout,
+		changed: make(chan struct{}, 1), minGap: notifyMinGap,
 		n3Sides: map[string]*types.TokenN3Side{}, neoXSides: map[string]*types.TokenNeoXSide{}, meta: map[string]*metadata{}}
 	pending := types.ConfigRead{Status: "pending"}
 	n3Bridge, n3Message := n3Display(chains.N3Bridge), n3Display(chains.N3Message)
@@ -93,16 +98,41 @@ func New(chains Chains, logger *slog.Logger) *Collector {
 // Snapshot returns the latest snapshot. Callers must not modify it.
 func (c *Collector) Snapshot() *types.BridgeConfig { return c.snap.Load() }
 
-// Run refreshes at once and then every RefreshInterval until ctx ends.
+// Notify asks for a refresh soon: an indexer saw a registration, pause or
+// configuration change. It never blocks, and signals before the refresh
+// they trigger are coalesced into it.
+func (c *Collector) Notify() {
+	select {
+	case c.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Run refreshes at once, then every RefreshInterval and after each Notify
+// (at most once per minGap), until ctx ends.
 func (c *Collector) Run(ctx context.Context) {
 	tick := time.NewTicker(RefreshInterval)
 	defer tick.Stop()
 	for {
+		last := time.Now()
 		c.safeRefresh(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-c.changed:
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(last.Add(c.minGap))):
+			}
+			// Signals during the wait are covered by the refresh below; one
+			// during the refresh triggers another.
+			select {
+			case <-c.changed:
+			default:
+			}
+			c.logger.Info("Bridge configuration refresh triggered by an indexed configuration event")
 		}
 	}
 }
