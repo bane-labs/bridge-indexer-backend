@@ -70,10 +70,12 @@ type Collector struct {
 	changed chan struct{}
 	minGap  time.Duration // between refreshes a signal triggers
 	// Event heights per chain: pending until a complete refresh of that
-	// chain reads at or above them (covered).
+	// chain reads at or above them (covered). read is the highest height any
+	// refresh read, complete or not.
 	mu      sync.Mutex
 	pending map[string]pendingEvent
 	covered map[string]uint64
+	read    map[string]uint64
 
 	// Last good values with their read provenance; Refresh only.
 	st        types.BridgeConfig
@@ -86,7 +88,7 @@ type Collector struct {
 // New returns a collector whose snapshot is pending until the first Refresh.
 func New(chains Chains, logger *slog.Logger) *Collector {
 	c := &Collector{chains: chains, logger: logger, now: time.Now, timeout: attemptTimeout,
-		changed: make(chan struct{}, 1), minGap: notifyMinGap, pending: map[string]pendingEvent{}, covered: map[string]uint64{},
+		changed: make(chan struct{}, 1), minGap: notifyMinGap, pending: map[string]pendingEvent{}, covered: map[string]uint64{}, read: map[string]uint64{},
 		n3Sides: map[string]*types.TokenN3Side{}, neoXSides: map[string]*types.TokenNeoXSide{}, meta: map[string]*metadata{}}
 	pending := types.ConfigRead{Status: "pending"}
 	n3Bridge, n3Message := n3Display(chains.N3Bridge), n3Display(chains.N3Message)
@@ -114,16 +116,17 @@ type pendingEvent struct {
 // configuration change on chain ("neo_n3" or "neo_x") at height. Refreshes
 // follow until a complete refresh of that chain reads at or above height:
 // with several endpoints, the first one may read a node that is still
-// behind. An event already covered by the last complete refresh (e.g. while
-// the indexers catch up) needs none. It never blocks.
+// behind. An event at or below a height a refresh already read (e.g. one
+// decoded while the indexers catch up) needs none: that refresh read its
+// state, and shows a failure as stale. It never blocks.
 func (c *Collector) Notify(chain string, height uint64) {
 	c.mu.Lock()
-	if height <= c.covered[chain] {
+	if height <= c.read[chain] {
 		c.mu.Unlock()
 		return
 	}
 	if p := c.pending[chain]; height > p.height {
-		c.pending[chain] = pendingEvent{height: height, attempts: p.attempts}
+		c.pending[chain] = pendingEvent{height: height} // a later event gets its own attempts
 	}
 	c.mu.Unlock()
 	c.signal()
@@ -144,8 +147,11 @@ func (c *Collector) settle(s *types.BridgeConfig) {
 	defer c.mu.Unlock()
 	retry := false
 	for chain, ch := range map[string]types.ChainRefresh{"neo_n3": s.Chains.NeoN3, "neo_x": s.Chains.NeoX} {
-		if ch.AsOf != nil && ch.LastCompleteSuccessAt != nil && ch.LastAttemptAt.Equal(*ch.LastCompleteSuccessAt) {
-			c.covered[chain] = max(c.covered[chain], ch.AsOf.Height)
+		if ch.AsOf != nil {
+			c.read[chain] = max(c.read[chain], ch.AsOf.Height)
+			if ch.LastCompleteSuccessAt != nil && ch.LastAttemptAt.Equal(*ch.LastCompleteSuccessAt) {
+				c.covered[chain] = max(c.covered[chain], ch.AsOf.Height)
+			}
 		}
 		p, ok := c.pending[chain]
 		switch {

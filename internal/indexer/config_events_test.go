@@ -42,7 +42,12 @@ func TestN3ConfigEventNames(t *testing.T) {
 func TestN3DecodeReportsConfigEvents(t *testing.T) {
 	proc, _ := newTestProcessor(t)
 	notified := 0
-	idx := &N3Indexer{processor: proc, contracts: []util.Uint160{proc.neoXBridge, proc.messageBridge}, onConfigChange: func(chain string, height uint64) { notified++ }}
+	idx := &N3Indexer{processor: proc, contracts: []util.Uint160{proc.neoXBridge, proc.messageBridge}, onConfigChange: func(chain string, height uint64) {
+		if chain != "neo_n3" || height != 7_000_000 {
+			t.Errorf("reported %s at %d", chain, height)
+		}
+		notified++
+	}}
 	register := n3Event(proc.neoXBridge, "TokenRegister", n3Bytes(3, 20)).event
 	pause := n3Event(proc.messageBridge, "SendingPause").event
 	data := n3Event(proc.neoXBridge, "NativeWithdrawalRootUpdate", n3Int(9), n3Bytes(1, 32)).event
