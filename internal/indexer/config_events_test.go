@@ -48,7 +48,7 @@ func TestN3DecodeReportsConfigEvents(t *testing.T) {
 		}
 		notified++
 	}}
-	register := n3Event(proc.neoXBridge, "TokenRegister", n3Bytes(3, 20)).event
+	register := n3TokenRegister(proc.neoXBridge, 6) // the deployed layout (#69 decodes it strictly)
 	pause := n3Event(proc.messageBridge, "SendingPause").event
 	data := n3Event(proc.neoXBridge, "NativeWithdrawalRootUpdate", n3Int(9), n3Bytes(1, 32)).event
 	other := n3Event(util.Uint160{9}, "TokenRegister").event // not a watched contract
