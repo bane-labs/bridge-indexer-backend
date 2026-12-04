@@ -232,6 +232,8 @@ func (idx *NeoXIndexer) processBlockRange(ctx context.Context, from, to uint64) 
 	if err != nil {
 		return fmt.Errorf("build bridge state write ops: %w", err)
 	}
+	observations, registrations := datastore.SplitTokenRegistrations(observations)
+	extraOps = append(extraOps, datastore.TokenRegistrationWriteOps(registrations)...)
 	if err := idx.store.SaveNeoXCheckpoint(state, ops, extraOps, observations, completions, gaps...); err != nil {
 		return fmt.Errorf("save Neo X checkpoint: %w", err)
 	}
@@ -399,6 +401,13 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 		}
 		if op != nil {
 			allOps = append(allOps, op)
+		}
+		if l.Address == idx.processor.tokenBridge && len(l.Topics) > 0 && l.Topics[0] == sigTokenRegister {
+			reg, err := decodeNeoXTokenRegister(l, blockTime)
+			if err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("decode TokenRegister in %s: %w", l.TxHash, err)
+			}
+			observations = append(observations, reg)
 		}
 		if pauseState != nil {
 			idx.logger.Info("Bridge pause state change",

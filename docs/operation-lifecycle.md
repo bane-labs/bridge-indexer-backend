@@ -576,6 +576,25 @@ These messages never execute. They are final once they arrive on N3, but their r
 
 No chain RPC, scan or replay is needed. To roll back, restore the backup.
 
+### Token pairs from their registration (#69)
+
+A token pair is listed in `GET /sync/instances`, and covered by health, from its on-chain registration instead of its first transfer.
+
+- **Evidence:** `registerToken` initialises the pair's two states on the registering chain at nonce 0 with a zero root, and emits `TokenRegister` naming the pair:
+  - N3 Bridge 3.0.0: `TokenRegister(Hash160 NeoN3Token, TokenConfig)`, where `TokenConfig[0]` is the Neo X token.
+  - Neo X Bridge 3.0.0: `TokenRegister(address indexed neoXToken, (address neoN3Token, …))`. The deployed implementation contains this topic, and [`fixtures/neox-token-register.json`](fixtures/neox-token-register.json) holds the real NEO and NDMEME registrations.
+- **Stored state:** live indexing and recovery store each registration as those two states, with the registration's block, transaction and time:
+  - N3: the N3 → Neo X source (deposit state) and the Neo X → N3 destination (withdrawal state).
+  - Neo X: the Neo X → N3 source (withdrawal state) and the N3 → Neo X destination (deposit state).
+
+  They are raised like any state, so a state already at a higher nonce is kept. They are written in the checkpoint transaction, never as lifecycle facts.
+- **API:** the states carry `initial`, exposed as `src_initial` / `dst_initial`. The side's block and time are its registration's, and no request (source) or relay (destination) has happened on it yet.
+  - Both chains registered: both directions are `synced` at nonce 0 with equal zero roots, and the operation list is empty.
+  - One chain registered: the other side is missing (`MISSING_STATE`). A token bridge registers paused on both chains, so health raises no issue while it is paused.
+  - The first transfer raises the nonce and clears the flag.
+- **Nonce 0 means no operation:** a token bridge's first operation gets nonce 1 on both chains (N3 increments before hashing; Neo X uses `state.nonce + 1`; a relay sets the last relayed nonce). The flag states it explicitly, so clients need not infer it.
+- **Registrations before this version:** a registration indexed by an earlier version is not re-read. If such a pair has had no transfer yet, it appears at its first transfer, as before. Recovery of the registration's range also stores it. No chain replay is needed otherwise.
+
 ### Destination completions and the source checkpoint (#61)
 
 A destination event completes a source operation in the legacy projection. On Neo X these events complete N3 deposits: native deposit, claimable and claim; token deposit, claimable and claim; message `Execution`; and a message root update of its own nonce. If the operation is not stored yet, the completion is recorded as a deferred completion, which the source checkpoint applies when it stores the operation.

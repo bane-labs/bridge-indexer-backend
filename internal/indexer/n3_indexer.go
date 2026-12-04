@@ -234,6 +234,7 @@ func (idx *N3Indexer) applyProcessedBlock(state *types.IndexerState, ops []*type
 }
 
 func (idx *N3Indexer) applyProcessedBlockWithLifecycle(state *types.IndexerState, ops []*types.BridgeOperation, observations []datastore.LifecycleObservation) error {
+	observations, registrations := datastore.SplitTokenRegistrations(observations)
 	resolved, unresolved, err := idx.resolveN3TokenClaims(observations)
 	if err != nil {
 		return err
@@ -242,6 +243,7 @@ func (idx *N3Indexer) applyProcessedBlockWithLifecycle(state *types.IndexerState
 	if err != nil {
 		return err
 	}
+	extra = append(extra, datastore.TokenRegistrationWriteOps(registrations)...)
 	if err := idx.store.SaveN3LifecycleCheckpoint(state, ops, extra, resolved, unresolved...); err != nil {
 		return fmt.Errorf("save N3 lifecycle checkpoint: %w", err)
 	}
@@ -513,6 +515,13 @@ func (idx *N3Indexer) decodeN3Executions(executions []state.Execution, height ui
 				if op != nil {
 					ops = append(ops, op)
 				}
+			}
+			if event.ScriptHash.Equals(idx.processor.neoXBridge) && event.Name == "TokenRegister" {
+				reg, err := decodeN3TokenRegister(event, fmt.Sprintf("%d:%d", execIndex, eventIndex), blockHash, txHash, height, blockTime)
+				if err != nil {
+					return nil, nil, fmt.Errorf("decode TokenRegister in %s: %w", txHash, err)
+				}
+				observations = append(observations, reg)
 			}
 		}
 		if idx.processor != nil {
