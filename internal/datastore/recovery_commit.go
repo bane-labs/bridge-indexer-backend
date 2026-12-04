@@ -45,6 +45,9 @@ type RecoveryBatch struct {
 	// NeoToEvmRootUpdate completes only its own nonce, not every stored
 	// message of the batch. Identity, height, transaction and time are used.
 	LegacyCompletions []LifecycleObservation
+	// Registrations are the range's TokenRegister events (#69), stored as the
+	// initial directional states they set, raised like live indexing.
+	Registrations []LifecycleObservation
 	// StaleBefore holds, per bridge type, the cutoff before which a
 	// recovered operation without destination evidence is stored as legacy
 	// stuck (the live stuck threshold). Not part of the retry digest.
@@ -246,6 +249,11 @@ func applyRecoveredBatch(txn *badger.Txn, r RecoveryRange, b RecoveryBatch, resu
 			return nil, err
 		}
 	}
+	for i := range b.Registrations {
+		if err := applyTokenRegistration(txn, &b.Registrations[i]); err != nil {
+			return nil, err
+		}
+	}
 	return inserted, nil
 }
 
@@ -285,6 +293,11 @@ func validateRecoveryBatch(r RecoveryRange, b RecoveryBatch) error {
 	for _, o := range b.LegacyCompletions {
 		if o.Evidence.Chain != r.Chain || !inRange(o.Evidence.BlockHeight) || o.Evidence.TxHash == "" {
 			return errors.New("legacy completion outside recovery range")
+		}
+	}
+	for _, o := range b.Registrations {
+		if o.Fact != FactTokenRegistration || o.Evidence.Chain != r.Chain || !inRange(o.Evidence.BlockHeight) {
+			return errors.New("token registration outside recovery range")
 		}
 	}
 	return nil

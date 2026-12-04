@@ -66,6 +66,12 @@ func (s *Store) SaveNeoXCheckpoint(state *types.IndexerState, ops []*types.Bridg
 			return err
 		}
 		for _, op := range writeOps {
+			if op.Registration != nil {
+				if err := applyTokenRegistration(txn, op.Registration); err != nil {
+					return err
+				}
+				continue
+			}
 			if op.Value == nil {
 				if err := txn.Delete([]byte(op.Key)); err != nil {
 					return err

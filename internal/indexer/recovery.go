@@ -468,16 +468,7 @@ func (r *Recoverer) replayLocated(ctx context.Context, from, to uint64, heights 
 	}
 	close(jobs)
 	wg.Wait()
-	var ops []*types.BridgeOperation
-	var observations []datastore.LifecycleObservation
-	for _, res := range results {
-		if res.err != nil {
-			return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, res.err
-		}
-		ops = append(ops, res.ops...)
-		observations = append(observations, res.observations...)
-	}
-	resolved, unresolved, err := r.n3.resolveN3TokenClaims(observations)
+	batch, err := r.n3Batch(results)
 	if err != nil {
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
@@ -490,7 +481,28 @@ func (r *Recoverer) replayLocated(ctx context.Context, from, to uint64, heights 
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
 	return datastore.RecoveryRange{Chain: r.chain, From: from, To: to, FromParentHash: parent, ToHash: toHash, VerifiedPaths: datastore.BaseRecoveryPaths(r.chain), LocatedBy: datastore.EventFilterLocator},
-		datastore.RecoveryBatch{Observations: resolved, Operations: ops, UnresolvedClaims: unresolved}, nil
+		batch, nil
+}
+
+// n3Batch assembles an N3 range's batch from its block results: the token
+// registrations split from the observations (#69), and the token claims
+// resolved against the rest.
+func (r *Recoverer) n3Batch(results []n3BlockResult) (datastore.RecoveryBatch, error) {
+	var ops []*types.BridgeOperation
+	var observations []datastore.LifecycleObservation
+	for _, res := range results {
+		if res.err != nil {
+			return datastore.RecoveryBatch{}, res.err
+		}
+		ops = append(ops, res.ops...)
+		observations = append(observations, res.observations...)
+	}
+	observations, registrations := datastore.SplitTokenRegistrations(observations)
+	resolved, unresolved, err := r.n3.resolveN3TokenClaims(observations)
+	if err != nil {
+		return datastore.RecoveryBatch{}, err
+	}
+	return datastore.RecoveryBatch{Observations: resolved, Operations: ops, UnresolvedClaims: unresolved, Registrations: registrations}, nil
 }
 
 func (r *Recoverer) replay(ctx context.Context, from, to uint64) (datastore.RecoveryRange, datastore.RecoveryBatch, error) {
@@ -502,6 +514,7 @@ func (r *Recoverer) replay(ctx context.Context, from, to uint64) (datastore.Reco
 		if err != nil {
 			return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 		}
+		observations, registrations := datastore.SplitTokenRegistrations(observations)
 		_, parent, err := r.blockHash(ctx, from)
 		if err != nil {
 			return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
@@ -513,7 +526,7 @@ func (r *Recoverer) replay(ctx context.Context, from, to uint64) (datastore.Reco
 			}
 		}
 		return datastore.RecoveryRange{Chain: r.chain, From: from, To: to, FromParentHash: parent, ToHash: state.LastBlockHash, VerifiedPaths: paths},
-			datastore.RecoveryBatch{Observations: observations, Operations: ops, TraceGaps: gaps, LegacyCompletions: completions}, nil
+			datastore.RecoveryBatch{Observations: observations, Operations: ops, TraceGaps: gaps, LegacyCompletions: completions, Registrations: registrations}, nil
 	}
 	if to > math.MaxUint32 {
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, fmt.Errorf("N3 height %d out of range", to)
@@ -522,16 +535,7 @@ func (r *Recoverer) replay(ctx context.Context, from, to uint64) (datastore.Reco
 	if err != nil {
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
-	var ops []*types.BridgeOperation
-	var observations []datastore.LifecycleObservation
-	for _, res := range results {
-		if res.err != nil {
-			return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, res.err
-		}
-		ops = append(ops, res.ops...)
-		observations = append(observations, res.observations...)
-	}
-	resolved, unresolved, err := r.n3.resolveN3TokenClaims(observations)
+	batch, err := r.n3Batch(results)
 	if err != nil {
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
@@ -540,5 +544,5 @@ func (r *Recoverer) replay(ctx context.Context, from, to uint64) (datastore.Reco
 		return datastore.RecoveryRange{}, datastore.RecoveryBatch{}, err
 	}
 	return datastore.RecoveryRange{Chain: r.chain, From: from, To: to, FromParentHash: parent, ToHash: results[len(results)-1].state.LastBlockHash, VerifiedPaths: paths},
-		datastore.RecoveryBatch{Observations: resolved, Operations: ops, UnresolvedClaims: unresolved}, nil
+		batch, nil
 }

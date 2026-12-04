@@ -1273,6 +1273,9 @@ const docTemplate = `{
                 "dst_chain": {
                     "type": "string"
                 },
+                "dst_initial": {
+                    "type": "boolean"
+                },
                 "dst_nonce": {
                     "type": "integer"
                 },
@@ -1305,6 +1308,10 @@ const docTemplate = `{
                 },
                 "src_chain": {
                     "type": "string"
+                },
+                "src_initial": {
+                    "description": "The source / destination state is the one the token's registration\ninitialised (nonce 0, zero root, #69): its block number and observed\ntime are the registration transaction's on that side's chain, and no\nrequest (source) or relay (destination) has happened yet. The first\ntransfer clears it.",
+                    "type": "boolean"
                 },
                 "src_nonce": {
                     "type": "integer"

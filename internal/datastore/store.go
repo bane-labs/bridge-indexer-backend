@@ -17,6 +17,10 @@ var ErrNotFound = errors.New("key not found")
 type WriteOp struct {
 	Key   string
 	Value interface{} // nil means delete
+	// Registration, when set, replaces Key and Value: the token
+	// registration's initial states, applied with the directional-state
+	// rule inside a checkpoint transaction (#69). BatchWrite refuses it.
+	Registration *LifecycleObservation
 }
 
 // Store wraps BadgerDB v4 with JSON serialization and prefix-scan support.
@@ -100,6 +104,9 @@ func (s *Store) BatchWrite(ops []WriteOp) error {
 	defer wb.Cancel()
 
 	for _, op := range ops {
+		if op.Registration != nil {
+			return fmt.Errorf("token registration outside a checkpoint transaction")
+		}
 		if op.Value == nil {
 			if err := wb.Delete([]byte(op.Key)); err != nil {
 				return err

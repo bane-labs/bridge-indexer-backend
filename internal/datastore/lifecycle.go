@@ -273,6 +273,9 @@ func writeLifecycleObservations(txn *badger.Txn, observations []LifecycleObserva
 	ids := make(map[string]OperationIdentity)
 	relations := make(map[string]*ResultRelation) // result message relation before this write
 	for _, o := range observations {
+		if o.Fact == FactTokenRegistration {
+			return fmt.Errorf("token registration at %s %s not split from the lifecycle observations", o.Evidence.Chain, o.Evidence.TxHash)
+		}
 		key, err := o.Identity.key()
 		if err != nil {
 			return err
