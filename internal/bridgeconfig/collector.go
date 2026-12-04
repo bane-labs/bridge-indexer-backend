@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,7 @@ const (
 	RegistryBound  = 64
 	attemptTimeout = 2 * time.Minute
 	notifyMinGap   = 15 * time.Second
+	notifyAttempts = 20 // refreshes per event, about 5 minutes at notifyMinGap
 	neoXCoinDigits = 18 // Neo X native GAS, by definition of the native currency
 )
 
@@ -67,6 +69,11 @@ type Collector struct {
 	// changed is signalled by Notify; capacity 1 coalesces signals.
 	changed chan struct{}
 	minGap  time.Duration // between refreshes a signal triggers
+	// Event heights per chain: pending until a complete refresh of that
+	// chain reads at or above them (covered).
+	mu      sync.Mutex
+	pending map[string]pendingEvent
+	covered map[string]uint64
 
 	// Last good values with their read provenance; Refresh only.
 	st        types.BridgeConfig
@@ -79,7 +86,7 @@ type Collector struct {
 // New returns a collector whose snapshot is pending until the first Refresh.
 func New(chains Chains, logger *slog.Logger) *Collector {
 	c := &Collector{chains: chains, logger: logger, now: time.Now, timeout: attemptTimeout,
-		changed: make(chan struct{}, 1), minGap: notifyMinGap,
+		changed: make(chan struct{}, 1), minGap: notifyMinGap, pending: map[string]pendingEvent{}, covered: map[string]uint64{},
 		n3Sides: map[string]*types.TokenN3Side{}, neoXSides: map[string]*types.TokenNeoXSide{}, meta: map[string]*metadata{}}
 	pending := types.ConfigRead{Status: "pending"}
 	n3Bridge, n3Message := n3Display(chains.N3Bridge), n3Display(chains.N3Message)
@@ -98,13 +105,65 @@ func New(chains Chains, logger *slog.Logger) *Collector {
 // Snapshot returns the latest snapshot. Callers must not modify it.
 func (c *Collector) Snapshot() *types.BridgeConfig { return c.snap.Load() }
 
-// Notify asks for a refresh soon: an indexer saw a registration, pause or
-// configuration change. It never blocks, and signals before the refresh
-// they trigger are coalesced into it.
-func (c *Collector) Notify() {
+type pendingEvent struct {
+	height   uint64
+	attempts int
+}
+
+// Notify reports that an indexer decoded a registration, pause or
+// configuration change on chain ("neo_n3" or "neo_x") at height. Refreshes
+// follow until a complete refresh of that chain reads at or above height:
+// with several endpoints, the first one may read a node that is still
+// behind. An event already covered by the last complete refresh (e.g. while
+// the indexers catch up) needs none. It never blocks.
+func (c *Collector) Notify(chain string, height uint64) {
+	c.mu.Lock()
+	if height <= c.covered[chain] {
+		c.mu.Unlock()
+		return
+	}
+	if p := c.pending[chain]; height > p.height {
+		c.pending[chain] = pendingEvent{height: height, attempts: p.attempts}
+	}
+	c.mu.Unlock()
+	c.signal()
+}
+
+func (c *Collector) signal() {
 	select {
 	case c.changed <- struct{}{}:
 	default:
+	}
+}
+
+// settle records what the latest refresh covered and asks for another one
+// while an event is still above it, up to notifyAttempts times; the
+// scheduled refresh continues after that.
+func (c *Collector) settle(s *types.BridgeConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	retry := false
+	for chain, ch := range map[string]types.ChainRefresh{"neo_n3": s.Chains.NeoN3, "neo_x": s.Chains.NeoX} {
+		if ch.AsOf != nil && ch.LastCompleteSuccessAt != nil && ch.LastAttemptAt.Equal(*ch.LastCompleteSuccessAt) {
+			c.covered[chain] = max(c.covered[chain], ch.AsOf.Height)
+		}
+		p, ok := c.pending[chain]
+		switch {
+		case !ok:
+		case p.height <= c.covered[chain]:
+			delete(c.pending, chain)
+		case p.attempts+1 >= notifyAttempts:
+			delete(c.pending, chain)
+			c.logger.Warn("Bridge configuration refresh did not reach an indexed configuration event; the scheduled refresh continues",
+				"chain", chain, "height", p.height, "covered", c.covered[chain])
+		default:
+			p.attempts++
+			c.pending[chain] = p
+			retry = true
+		}
+	}
+	if retry {
+		c.signal()
 	}
 }
 
@@ -116,6 +175,7 @@ func (c *Collector) Run(ctx context.Context) {
 	for {
 		last := time.Now()
 		c.safeRefresh(ctx)
+		tick.Reset(RefreshInterval)
 		select {
 		case <-ctx.Done():
 			return
@@ -158,6 +218,7 @@ func (c *Collector) Refresh(ctx context.Context) {
 	}
 	c.publish()
 	s := c.snap.Load()
+	c.settle(s)
 	c.logger.Info("Bridge configuration refreshed",
 		"neo_n3_complete", s.Chains.NeoN3.LastCompleteSuccessAt != nil && s.Chains.NeoN3.LastAttemptAt.Equal(*s.Chains.NeoN3.LastCompleteSuccessAt),
 		"neo_x_complete", s.Chains.NeoX.LastCompleteSuccessAt != nil && s.Chains.NeoX.LastAttemptAt.Equal(*s.Chains.NeoX.LastCompleteSuccessAt))

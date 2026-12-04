@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestN3ConfigEventNames(t *testing.T) {
 func TestN3DecodeReportsConfigEvents(t *testing.T) {
 	proc, _ := newTestProcessor(t)
 	notified := 0
-	idx := &N3Indexer{processor: proc, contracts: []util.Uint160{proc.neoXBridge, proc.messageBridge}, onConfigChange: func() { notified++ }}
+	idx := &N3Indexer{processor: proc, contracts: []util.Uint160{proc.neoXBridge, proc.messageBridge}, onConfigChange: func(chain string, height uint64) { notified++ }}
 	register := n3Event(proc.neoXBridge, "TokenRegister", n3Bytes(3, 20)).event
 	pause := n3Event(proc.messageBridge, "SendingPause").event
 	data := n3Event(proc.neoXBridge, "NativeWithdrawalRootUpdate", n3Int(9), n3Bytes(1, 32)).event
@@ -83,5 +84,30 @@ func TestNeoXConfigLogs(t *testing.T) {
 	}
 	if isNeoXConfigLog(ethtypes.Log{Topics: []common.Hash{sigNeoToEvmRootUpdate}}) || isNeoXConfigLog(ethtypes.Log{}) {
 		t.Error("root update or anonymous log reported")
+	}
+}
+
+// The live Neo X range decode reports a configuration log of a watched
+// contract at its block, and nothing for data logs only.
+func TestNeoXDecodeReportsConfigLogs(t *testing.T) {
+	pause := &ethtypes.Log{Address: common.HexToAddress(testTokenBridgeAddr), Topics: []common.Hash{sigBridgePause}}
+	for _, tc := range []struct {
+		extra []*ethtypes.Log
+		want  int
+	}{{nil, 0}, {[]*ethtypes.Log{pause}, 1}} {
+		f := newOptionalTraceFixture(t, "ok", tc.extra...)
+		var heights []uint64
+		f.idx.SetConfigChangeNotifier(func(chain string, height uint64) {
+			if chain != "neo_x" {
+				t.Errorf("chain %q", chain)
+			}
+			heights = append(heights, height)
+		})
+		if err := f.idx.processBlockRange(context.Background(), 100, 103); err != nil {
+			t.Fatal(err)
+		}
+		if len(heights) != tc.want || tc.want == 1 && heights[0] != 100 {
+			t.Fatalf("reported %v, want %d at block 100", heights, tc.want)
+		}
 	}
 }
