@@ -199,7 +199,9 @@ func claimInput(token common.Address, nonce uint64, dirty bool) []byte {
 //     claims nonce 8 (visible only in a call trace).
 //   - 102: a reverted direct claimToken with malformed arguments.
 //   - 103: empty, so it can contain no claim and needs no trace.
-func newOptionalTraceFixture(t *testing.T, traceMode string) *optionalTraceFixture {
+//
+// extra logs are appended to the relay transaction's receipt.
+func newOptionalTraceFixture(t *testing.T, traceMode string, extra ...*ethtypes.Log) *optionalTraceFixture {
 	t.Helper()
 	bridge := common.HexToAddress(testTokenBridgeAddr)
 	src := common.HexToAddress("0xef4073a0f2b305a38ec4050e4d3d28bc40ea63f5")
@@ -227,6 +229,7 @@ func newOptionalTraceFixture(t *testing.T, traceMode string) *optionalTraceFixtu
 		direct.Hash(): {{Address: dst, Topics: []common.Hash{sigERC20Transfer, padAddress(bridge), padAddress(recipient)}, Data: amount}},
 		router.Hash(): {{Address: dst, Topics: []common.Hash{sigERC20Transfer, padAddress(bridge), padAddress(recipient)}, Data: amount}},
 	}
+	logsFor[relay.Hash()] = append(logsFor[relay.Hash()], extra...)
 	status := map[common.Hash]uint64{reverted.Hash(): ethtypes.ReceiptStatusFailed}
 	// An empty, linked chain from genesis, so ranges can start at 0.
 	parent := common.Hash{}

@@ -26,6 +26,8 @@ const (
 )
 
 type N3Indexer struct {
+	// onConfigChange is told about decoded configuration events (#68); nil: none.
+	onConfigChange   func(chain string, height uint64)
 	client           *n3.Client
 	store            *datastore.Store
 	opStore          *datastore.OperationStore
@@ -100,6 +102,12 @@ func NewN3Indexer(
 		concurrency:      concurrency,
 		logger:           logger,
 	}, nil
+}
+
+// SetConfigChangeNotifier reports registration, pause and configuration
+// events of the watched contracts to notify (#68).
+func (idx *N3Indexer) SetConfigChangeNotifier(notify func(chain string, height uint64)) {
+	idx.onConfigChange = notify
 }
 
 func (idx *N3Indexer) Start(ctx context.Context) error {
@@ -487,6 +495,9 @@ func (idx *N3Indexer) decodeN3Executions(executions []state.Execution, height ui
 				continue
 			}
 			notifications = append(notifications, n3Notification{event: event, position: fmt.Sprintf("%d:%d", execIndex, eventIndex)})
+			if idx.onConfigChange != nil && isN3ConfigEvent(event.Name) {
+				idx.onConfigChange("neo_n3", uint64(height))
+			}
 			if idx.processor == nil {
 				continue
 			}

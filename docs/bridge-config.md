@@ -4,9 +4,14 @@
 
 ## Refresh
 
-- **Schedule.** A collector refreshes an in-memory snapshot at startup and every 5 minutes. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
+- **Schedule.** A collector refreshes an in-memory snapshot at startup, every 5 minutes, and as soon as an indexer decodes a configuration event of a watched contract (#68): a token registration, a pause or unpause, or a configuration change. On N3 that is `TokenRegister`, `NativeBridgeSet` and every `*Pause`, `*Unpause` and `*Change` notification; on Neo X, any log that is not a transfer, claim, root update, message, store, execution or `Fund` event. Each event carries its chain and block height:
+  - **Follow-up refreshes:** they continue, coalesced and at least 15 seconds apart, until a complete refresh of that chain reads at or above that height. This matters because with several endpoints the first refresh may reach a node that is still behind.
+  - **Bounded retries:** an event is retried at most 20 times (about 5 minutes); after that the schedule continues on its own.
+  - **Events already read:** an event at or below a height any refresh has read needs no refresh, for example one decoded while the indexers catch up. That refresh read its state; a section that failed there shows as `stale` until the next refresh.
+
+  So a newly registered token appears shortly after the indexer reaches its registration block, not up to 5 minutes later. One exception: Neo X `setNativeBridge` emits no event, so the native bridge's one-time setup is seen by the scheduled refresh. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
 - **Persistence.** None. After a restart every read is `pending` until the first refresh.
-- **Unchanged endpoints.** `/health`, `/sync/instances` and every other endpoint are unchanged. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
+- **Other endpoints.** `/health` and the indexed state are unchanged. The one link: an `amount_format` derived for a token pair without a configured entry (see [amount format](amount-format.md#pairs-not-in-the-table)) comes from this snapshot, so `/operations` and `/sync/instances` show it from the first refresh after startup. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
 - **Calls per refresh.** With today's two token pairs:
   - N3: 8 invocations (`getNativeBridge`, `getMessageBridge` with `isPaused`, `sendingIsPaused` and `executingIsPaused`, `getRegisteredTokens`, `getTokenBridge` × 2), plus `getblockcount` once per configured N3 endpoint.
   - Neo X: 9 calls (`eth_blockNumber`, `nativeBridge()`, `messageBridgeState()`, `executionManager()`, `registeredTokens(0..2)`, `tokenBridges` × 2).

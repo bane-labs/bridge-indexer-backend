@@ -30,6 +30,8 @@ const (
 )
 
 type NeoXIndexer struct {
+	// onConfigChange is told about decoded configuration events (#68); nil: none.
+	onConfigChange   func(chain string, height uint64)
 	client           *neox.Client
 	store            *datastore.Store
 	opStore          *datastore.OperationStore
@@ -113,6 +115,12 @@ func NewNeoXIndexer(
 		logger:           logger,
 		pauseDetector:    pauseDetector,
 	}
+}
+
+// SetConfigChangeNotifier reports registration, pause and configuration
+// events of the watched contracts to notify (#68).
+func (idx *NeoXIndexer) SetConfigChangeNotifier(notify func(chain string, height uint64)) {
+	idx.onConfigChange = notify
 }
 
 func (idx *NeoXIndexer) Start(ctx context.Context) error {
@@ -364,6 +372,9 @@ func (idx *NeoXIndexer) processBlockRangeWithResult(ctx context.Context, from, t
 
 	var allOps []*types.BridgeOperation
 	for _, l := range logs {
+		if idx.onConfigChange != nil && isNeoXConfigLog(l) {
+			idx.onConfigChange("neo_x", l.BlockNumber)
+		}
 		if idx.processor == nil {
 			continue
 		}

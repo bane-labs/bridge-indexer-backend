@@ -7,7 +7,7 @@ Operations (`GET /operations`, `GET /operations/{nonce}`) and directional instan
 | `amount_decimals` | Required in the object. Decimals of the raw `amount` as emitted by the source event. Decimal value = `amount / 10^amount_decimals`. |
 | `display_precision` | Optional. Configured fractional digits: exactly this many (padded, trailing zeros kept, no decimal point when 0), rounded half up. Absent means not configured: show the exact value without rounding, with trailing fractional zeros and a bare decimal point trimmed. |
 
-`amount` itself is unchanged: a base-10 integer string with no sign, point or exponent. `amount_format` is absent for messages, for token pairs not listed below (any testnet token), and for legacy token records without both token contracts. Thousands grouping and compact notation are client concerns and not part of the contract.
+`amount` itself is unchanged: a base-10 integer string with no sign, point or exponent. `amount_format` is absent for messages, for legacy token records without both token contracts, and for a token pair not listed below whose decimals cannot be derived from contract-read state (see [pairs not in the table](#pairs-not-in-the-table)). Thousands grouping and compact notation are client concerns and not part of the contract.
 
 ```json
 {"bridge_type": "native", "direction": "withdrawal", "amount": "12340000000", "amount_format": {"amount_decimals": 8}}
@@ -27,6 +27,15 @@ Mainnet state read on 2026-11-30 (token `decimals()`, N3 `getNativeBridge`/`getT
 | NDMEME | `57d1761945697a2257be76b756dcc9c19b512ff1` (8, 0) | `0xE816deE05cf6D0F2a57EB4C489241D8326B5d106` (18, 10) | 8 | not configured |
 
 The values apply in both directions and live in `internal/types/amount_format.go`, keyed by bridge type, source chain and exact token pair. The native entry assumes GAS on both chains, which holds for every network the bridge runs on.
+
+## Pairs not in the table
+
+A token pair without an entry, for example one registered after this table was written, gets its `amount_decimals` from contract-read state (#68).
+- **Source:** the bridge configuration collector (`GET /bridges/config`) reads each side's token `decimals()` and `decimalScalingFactor`. The event decimals are `decimals − factor`.
+- **When it applies:** only when both sides name each other and both chains give the same value. Otherwise `amount_format` stays absent.
+- **No display precision:** a derived format never has `display_precision`, which remains a configured decision, so clients show the exact value.
+- **No chain call on requests:** both values are fixed at registration (the factor has no setter), so the last values read serve.
+- **Table entries win:** a pair in the table keeps its entry. For GAS, NEO and NDMEME the derived values equal the table.
 
 ## Display precision
 

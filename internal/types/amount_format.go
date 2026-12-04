@@ -1,6 +1,9 @@
 package types
 
-import "strings"
+import (
+	"strings"
+	"sync/atomic"
+)
 
 // AmountFormat describes how to render a bridge operation's raw amount.
 type AmountFormat struct {
@@ -27,8 +30,20 @@ var tokenAmountFormats = map[string]AmountFormat{
 	"neo_x|e816dee05cf6d0f2a57eb4c489241d8326b5d106|57d1761945697a2257be76b756dcc9c19b512ff1":  {AmountDecimals: 8},
 }
 
+// tokenAmountDecimals derives a token pair's event decimals for pairs not in
+// tokenAmountFormats; unset until the server registers its source.
+var tokenAmountDecimals atomic.Pointer[func(srcChain, srcToken, dstToken string) (int, bool)]
+
+// SetTokenAmountDecimals registers how to derive the event decimals of a
+// token pair that has no configured amount format. It must not call a chain:
+// it runs on requests.
+func SetTokenAmountDecimals(derive func(srcChain, srcToken, dstToken string) (int, bool)) {
+	tokenAmountDecimals.Store(&derive)
+}
+
 // AmountFormatFor returns the amount format of one directional instance, or
-// nil when it is unknown (messages, unlisted or incomplete token pairs).
+// nil when it is unknown (messages, incomplete token pairs, or an unlisted
+// pair whose decimals cannot be derived).
 func AmountFormatFor(bt BridgeType, srcChain string, srcToken, dstToken *string) *AmountFormat {
 	switch bt {
 	case BridgeTypeNative:
@@ -40,10 +55,17 @@ func AmountFormatFor(bt BridgeType, srcChain string, srcToken, dstToken *string)
 			return nil
 		}
 		f, ok := tokenAmountFormats[srcChain+"|"+tokenKey(*srcToken)+"|"+tokenKey(*dstToken)]
-		if !ok {
-			return nil
+		if ok {
+			return &f
 		}
-		return &f
+		// Unlisted pair (e.g. newly registered): derived from contract-read
+		// state when available, without display precision.
+		if derive := tokenAmountDecimals.Load(); derive != nil && *derive != nil {
+			if d, ok := (*derive)(srcChain, *srcToken, *dstToken); ok {
+				return &AmountFormat{AmountDecimals: d}
+			}
+		}
+		return nil
 	}
 	return nil
 }

@@ -247,6 +247,7 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		NeoXBlock: neoxClient.BlockNumber, N3Bridge: n3Bridge, N3Message: n3Message,
 		NeoXBridge: common.HexToAddress(cfg.NeoXTokenBridge), NeoXMessage: common.HexToAddress(cfg.NeoXMessageBridge),
 	}, logger)
+	connectBridgeConfig(bridgeConfig, n3Indexer, neoxIndexer)
 
 	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, bridgeConfig, logger)
 	server := &http.Server{
@@ -277,6 +278,20 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		verify:       verify,
 		deadlines:    deadlines,
 	}, nil
+}
+
+// configChangeReporter is an indexer that reports configuration events.
+type configChangeReporter interface {
+	SetConfigChangeNotifier(notify func(chain string, height uint64))
+}
+
+// connectBridgeConfig lets the indexers trigger configuration refreshes and
+// derives amount formats of unlisted token pairs from the collector (#68).
+func connectBridgeConfig(c *bridgeconfig.Collector, indexers ...configChangeReporter) {
+	types.SetTokenAmountDecimals(c.AmountDecimals)
+	for _, idx := range indexers {
+		idx.SetConfigChangeNotifier(c.Notify)
+	}
 }
 
 func initializeStaticBridgeStates(bridgeStateStore *datastore.BridgeStateStore, logger *slog.Logger) {
