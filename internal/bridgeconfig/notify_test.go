@@ -120,3 +120,29 @@ func TestNotifyRetriesUntilComplete(t *testing.T) {
 		t.Fatalf("retries after the event was covered: %d then %d", n, got)
 	}
 }
+
+// A later, higher event gets its own retries, not what is left of an
+// earlier one's.
+func TestNotifyHigherEventGetsOwnRetries(t *testing.T) {
+	c, refreshes, _, wait := runCounted(t)
+	wait(1)
+	c.Notify("neo_x", 1<<40) // never reached
+	deadline := time.Now().Add(5 * time.Second)
+	for refreshes.Load() < notifyAttempts-1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	at := refreshes.Load()
+	c.Notify("neo_x", 1<<41) // late in the first event's retries
+	stable := refreshes.Load()
+	for {
+		time.Sleep(150 * time.Millisecond)
+		if n := refreshes.Load(); n == stable {
+			break
+		} else {
+			stable = n
+		}
+	}
+	if stable-at < notifyAttempts-1 {
+		t.Fatalf("the later event got %d refreshes, want at least %d", stable-at, notifyAttempts-1)
+	}
+}
