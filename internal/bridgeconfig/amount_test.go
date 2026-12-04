@@ -5,6 +5,10 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/nspcc-dev/neo-go/pkg/neorpc/result"
+	"github.com/nspcc-dev/neo-go/pkg/vm/stackitem"
+
+	"github.com/bane-labs/bridge-indexer-backend/internal/types"
 )
 
 // The mainnet pairs' derived event decimals equal the configured amount
@@ -53,6 +57,20 @@ func TestAmountDecimalsRequiresAgreement(t *testing.T) {
 			copy(out[5*32+12:6*32], common.HexToAddress(n3NEO).Bytes())
 			f.neoX[ndmeme] = neoXAnswer{out: out}
 		},
+		"N3 names another token": func(f *fakeChains) {
+			editN3TokenConfig(f, n3NDMEME, func(cfg []stackitem.Item) {
+				cp := common.HexToAddress(neoXNEO).Bytes()
+				slicesReverse(cp)
+				cfg[0] = stackitem.NewByteArray(cp)
+			})
+		},
+		"agree below zero": func(f *fakeChains) {
+			// N3 8 - 10 and Neo X 18 - 20 agree on -2: not a unit.
+			editN3TokenConfig(f, n3NDMEME, func(cfg []stackitem.Item) { cfg[5] = stackitem.Make(10) })
+			out := append([]byte{}, f.neoX[ndmeme].out...)
+			copy(out[10*32:], word(20))
+			f.neoX[ndmeme] = neoXAnswer{out: out}
+		},
 		"decimals unknown": func(f *fakeChains) {
 			f.neoX[neoXKey(neoXNDMEME, selDecimals)] = neoXAnswer{err: errDown}
 		},
@@ -72,5 +90,29 @@ func TestAmountDecimalsRequiresAgreement(t *testing.T) {
 				t.Fatalf("other pair: %d %v", d, ok)
 			}
 		})
+	}
+}
+
+// editN3TokenConfig rewrites the config of a captured getTokenBridge answer.
+func editN3TokenConfig(f *fakeChains, token string, edit func(cfg []stackitem.Item)) {
+	k := n3Key(mainnetN3Bridge, "getTokenBridge", token)
+	top := f.n3[k].res.Stack[0].Value().([]stackitem.Item)
+	cfg := append([]stackitem.Item{}, top[3].Value().([]stackitem.Item)...)
+	edit(cfg)
+	f.n3[k] = n3Answer{res: &result.Invoke{State: "HALT", Stack: []stackitem.Item{stackitem.NewArray([]stackitem.Item{top[0], top[1], top[2], stackitem.NewArray(cfg)})}}}
+}
+
+// The native bridge's configured format (8) equals the same derivation from
+// the captured mainnet state: N3 GAS decimals - N3 exponent = 18 - Neo X
+// exponent.
+func TestNativeFormatMatchesContractState(t *testing.T) {
+	f := loadFake(t)
+	c := newTestCollector(f)
+	c.Refresh(context.Background())
+	s := c.Snapshot().Native
+	n3 := *s.NeoN3.Config.DepositFee.Decimals - int(s.NeoN3.Config.DecimalScalingExponent)
+	x := *s.NeoX.Config.WithdrawalFee.Decimals - int(s.NeoX.Config.DecimalScalingExponent)
+	if f := types.AmountFormatFor(types.BridgeTypeNative, "neo_n3", nil, nil); n3 != 8 || x != 8 || f.AmountDecimals != n3 {
+		t.Fatalf("N3 %d, Neo X %d, configured %+v", n3, x, f)
 	}
 }

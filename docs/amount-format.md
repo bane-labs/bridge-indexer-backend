@@ -7,7 +7,7 @@ Operations (`GET /operations`, `GET /operations/{nonce}`) and directional instan
 | `amount_decimals` | Required in the object. Decimals of the raw `amount` as emitted by the source event. Decimal value = `amount / 10^amount_decimals`. |
 | `display_precision` | Optional. Configured fractional digits: exactly this many (padded, trailing zeros kept, no decimal point when 0), rounded half up. Absent means not configured: show the exact value without rounding, with trailing fractional zeros and a bare decimal point trimmed. |
 
-`amount` itself is unchanged: a base-10 integer string with no sign, point or exponent. `amount_format` is absent for messages, for token pairs not listed below (any testnet token), and for legacy token records without both token contracts. Thousands grouping and compact notation are client concerns and not part of the contract.
+`amount` itself is unchanged: a base-10 integer string with no sign, point or exponent. `amount_format` is absent for messages, for legacy token records without both token contracts, and for a token pair not listed below whose decimals cannot be derived from contract-read state (see [pairs not in the table](#pairs-not-in-the-table)). Thousands grouping and compact notation are client concerns and not part of the contract.
 
 ```json
 {"bridge_type": "native", "direction": "withdrawal", "amount": "12340000000", "amount_format": {"amount_decimals": 8}}
