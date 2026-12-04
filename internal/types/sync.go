@@ -51,6 +51,13 @@ type DirectionalInstanceSync struct {
 	// version before #54): dst_block_number and dst_observed_at are absent,
 	// and the status is unknown (MISSING_STATE), never synced.
 	DstSynthetic bool `json:"dst_synthetic,omitempty"`
+	// The source / destination state is the one the token's registration
+	// initialised (nonce 0, zero root, #69): its block number and observed
+	// time are the registration transaction's on that side's chain, and no
+	// request (source) or relay (destination) has happened yet. The first
+	// transfer clears it.
+	SrcInitial bool `json:"src_initial,omitempty"`
+	DstInitial bool `json:"dst_initial,omitempty"`
 	// Side metadata is present only when the corresponding state has been observed.
 	SrcBlockNumber *uint64               `json:"src_block_number,omitempty"`
 	DstBlockNumber *uint64               `json:"dst_block_number,omitempty"`

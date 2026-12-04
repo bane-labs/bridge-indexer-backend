@@ -80,6 +80,12 @@ func (s *Store) SaveN3LifecycleCheckpoint(state *types.IndexerState, ops []*type
 			}
 		}
 		for _, op := range append(reconciled, extra...) {
+			if op.Registration != nil {
+				if err := applyTokenRegistration(txn, op.Registration); err != nil {
+					return err
+				}
+				continue
+			}
 			if op.Value == nil {
 				if err := txn.Delete([]byte(op.Key)); err != nil {
 					return err

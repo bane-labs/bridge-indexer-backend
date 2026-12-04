@@ -59,6 +59,7 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 		mirrored := state.InstanceID == "message|neo_n3->neo_x" || state.BridgeType == types.BridgeTypeMessage && state.SrcChain == "neo_n3"
 		out.SrcSynthetic = src.Synthetic || mirrored && src.TxHash == "" && src.BlockNumber == 0
 		if !out.SrcSynthetic {
+			out.SrcInitial = src.Initial
 			out.SrcBlockNumber = &src.BlockNumber
 			if !src.ObservedAt.IsZero() {
 				out.SrcObservedAt = &src.ObservedAt
@@ -75,6 +76,7 @@ func (s *SyncComputer) computeOne(state types.DirectionalBridgeState) types.Dire
 			dst.TxHash == src.TxHash && dst.BlockNumber == src.BlockNumber &&
 			dst.Nonce == src.Nonce)
 		if !out.DstSynthetic {
+			out.DstInitial = dst.Initial
 			out.DstBlockNumber = &dst.BlockNumber
 			if !dst.ObservedAt.IsZero() {
 				out.DstObservedAt = &dst.ObservedAt

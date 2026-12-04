@@ -79,7 +79,11 @@ type BridgeOperation struct {
 type ChainState struct {
 	// Bookkeeping without an observation on this side's chain: its block,
 	// transaction and time are not this side's (or are absent).
-	Synthetic   bool      `json:"synthetic,omitempty"`
+	Synthetic bool `json:"synthetic,omitempty"`
+	// The state the token's registration initialised (nonce 0, zero root):
+	// block, transaction and time are the registration's, and no request or
+	// relay has happened on this side yet (#69).
+	Initial     bool      `json:"initial,omitempty"`
 	Nonce       uint64    `json:"nonce"`
 	Root        *string   `json:"root,omitempty"`
 	BlockNumber uint64    `json:"block_number"`
