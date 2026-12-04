@@ -21,6 +21,7 @@ import (
 
 	"github.com/bane-labs/bridge-indexer-backend/internal/datastore"
 	"github.com/bane-labs/bridge-indexer-backend/internal/types"
+	"github.com/bane-labs/bridge-indexer-backend/pkg/neox"
 )
 
 // mainnetTokenRegisterLogs reads docs/fixtures/neox-token-register.json:
@@ -203,5 +204,47 @@ func TestN3IndexingStoresRegistration(t *testing.T) {
 		if side == nil || !side.Initial || side.TxHash != "0xreg" || side.BlockNumber != 7_000_000 {
 			t.Fatalf("%s: %+v", st.InstanceID, side)
 		}
+	}
+}
+
+func hasRegistration(obs []datastore.LifecycleObservation) bool {
+	for _, o := range obs {
+		if o.Fact == datastore.FactTokenRegistration {
+			return true
+		}
+	}
+	return false
+}
+
+// Both N3 recovery builders assemble their batch with n3Batch: the range's
+// registrations go to Registrations, never to Observations.
+func TestN3RecoveryBatchCarriesRegistrations(t *testing.T) {
+	proc, _ := newTestProcessor(t)
+	idx := &N3Indexer{processor: proc, contracts: []util.Uint160{proc.neoXBridge, proc.messageBridge}}
+	_, reg, err := idx.decodeN3Executions([]state.Execution{{VMState: vmstate.Halt, Events: []state.NotificationEvent{n3TokenRegister(proc.neoXBridge, 6)}}}, 1203, "block", "0xreg", time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := datastore.LifecycleObservation{Fact: datastore.FactSettlement, Identity: datastore.OperationIdentity{BridgeType: types.BridgeTypeNative, Direction: types.DirectionWithdrawal, Nonce: 3}}
+	r := &Recoverer{chain: chainN3, n3: idx}
+	b, err := r.n3Batch([]n3BlockResult{{observations: []datastore.LifecycleObservation{other}}, {observations: reg}})
+	if err != nil || len(b.Registrations) != 1 || b.Registrations[0].Evidence.TxHash != "0xreg" || len(b.Observations) != 1 || hasRegistration(b.Observations) {
+		t.Fatalf("%v %+v", err, b)
+	}
+}
+
+// The Neo X recovery replay carries the real NEO registration, placed in
+// block 100 of the RPC fixture, in Registrations.
+func TestNeoXRecoveryReplayCarriesRegistrations(t *testing.T) {
+	reg := mainnetTokenRegisterLogs(t)[0]
+	f := newOptionalTraceFixture(t, "ok", &ethtypes.Log{Address: reg.Address, Topics: reg.Topics, Data: reg.Data})
+	client, err := neox.NewClient(context.Background(), []string{f.url}, slog.Default(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := NewNeoXRecoverer(client, f.store, f.opStore, testTokenBridgeAddr, testMessageBridgeAddr, 1, slog.Default())
+	_, b, err := rec.replay(context.Background(), 100, 103)
+	if err != nil || len(b.Registrations) != 1 || b.Registrations[0].Evidence.BlockHeight != 100 || hasRegistration(b.Observations) {
+		t.Fatalf("%v registrations %+v", err, b.Registrations)
 	}
 }

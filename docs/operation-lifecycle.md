@@ -594,6 +594,8 @@ A token pair is listed in `GET /sync/instances`, and covered by health, from its
   - The first transfer raises the nonce and clears the flag.
 - **Nonce 0 means no operation:** a token bridge's first operation gets nonce 1 on both chains (N3 increments before hashing; Neo X uses `state.nonce + 1`; a relay sets the last relayed nonce). The flag states it explicitly, so clients need not infer it.
 - **Registrations before this version:** a registration indexed by an earlier version is not re-read. If such a pair has had no transfer yet, it appears at its first transfer, as before. Recovery of the registration's range also stores it. No chain replay is needed otherwise.
+  - **One chain registered before, the other after:** only the later registration is stored, so both directions appear with the earlier chain's side missing (`MISSING_STATE`). While the token is paused that raises no health issue. Once it is unpaused, health reports `sync_state_missing` (overall `unknown`) for a direction until its first transfer completes on that side. For Neo X → N3 that is the first withdrawal relayed to N3. Recovery of the earlier registration's range stores it and clears this.
+- **Recovery counts:** registrations are stored from a recovery batch's `Registrations`, not counted among its lifecycle `observations` (manifest and verifier statistics).
 
 ### Destination completions and the source checkpoint (#61)
 

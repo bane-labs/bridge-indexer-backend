@@ -66,11 +66,13 @@ func TestTokenRegistrationSetsItsChainsSides(t *testing.T) {
 // nor as lifecycle facts, and a malformed one fails its checkpoint whole.
 func TestTokenRegistrationGuards(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.BatchWrite(TokenRegistrationWriteOps([]LifecycleObservation{tokenRegistration("neo_n3", 5)})); err == nil {
-		t.Fatal("BatchWrite stored a registration")
+	if err := s.BatchWrite(TokenRegistrationWriteOps([]LifecycleObservation{tokenRegistration("neo_n3", 5)})); err == nil ||
+		!strings.Contains(err.Error(), "outside a checkpoint transaction") {
+		t.Fatalf("BatchWrite: %v", err)
 	}
-	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 5}, nil, nil, []LifecycleObservation{tokenRegistration("neo_n3", 5)}); err == nil {
-		t.Fatal("a registration stored as a lifecycle fact")
+	if err := s.SaveN3LifecycleCheckpoint(&types.IndexerState{Chain: "neo_n3", LastBlockHeight: 5}, nil, nil, []LifecycleObservation{tokenRegistration("neo_n3", 5)}); err == nil ||
+		!strings.Contains(err.Error(), "not split from the lifecycle observations") {
+		t.Fatalf("stored as a lifecycle fact: %v", err)
 	}
 	for name, edit := range map[string]func(o *LifecycleObservation){
 		"unknown token": func(o *LifecycleObservation) { o.Identity.DestinationToken = "" },
