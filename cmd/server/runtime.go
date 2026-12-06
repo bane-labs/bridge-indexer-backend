@@ -210,7 +210,9 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 	if err != nil {
 		return nil, fmt.Errorf("N3_MESSAGE_BRIDGE: %w", err)
 	}
-	operational := monitor.NewOperationalHealthMonitor(store, opStore, monitor.NewSyncComputer(bridgeStateStore, logger),
+	// One sync computation for health and GET /sync/instances.
+	syncComputer := monitor.NewSyncComputer(bridgeStateStore, logger)
+	operational := monitor.NewOperationalHealthMonitor(store, opStore, syncComputer,
 		map[string]monitor.ChainObserver{
 			"neo_n3": {
 				Tip: func(ctx context.Context) (uint64, error) {
@@ -247,9 +249,9 @@ func buildRuntime(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		NeoXBlock: neoxClient.BlockNumber, N3Bridge: n3Bridge, N3Message: n3Message,
 		NeoXBridge: common.HexToAddress(cfg.NeoXTokenBridge), NeoXMessage: common.HexToAddress(cfg.NeoXMessageBridge),
 	}, logger)
-	connectBridgeConfig(bridgeConfig, n3Indexer, neoxIndexer)
+	connectBridgeConfig(bridgeConfig, syncComputer, n3Indexer, neoxIndexer)
 
-	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, bridgeConfig, logger)
+	e := newHTTPAPI(cfg, store, opStore, healthAgg, operational, syncComputer, bridgeConfig, logger)
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
 		Handler:           e,
@@ -285,10 +287,13 @@ type configChangeReporter interface {
 	SetConfigChangeNotifier(notify func(chain string, height uint64))
 }
 
-// connectBridgeConfig lets the indexers trigger configuration refreshes and
-// derives amount formats of unlisted token pairs from the collector (#68).
-func connectBridgeConfig(c *bridgeconfig.Collector, indexers ...configChangeReporter) {
+// connectBridgeConfig lets the indexers trigger configuration refreshes,
+// derives amount formats of unlisted token pairs from the collector (#68),
+// and lets the sync computation confirm unused registered token sides from
+// its contract reads (#72).
+func connectBridgeConfig(c *bridgeconfig.Collector, sync *monitor.SyncComputer, indexers ...configChangeReporter) {
 	types.SetTokenAmountDecimals(c.AmountDecimals)
+	sync.SetTokenPairs(c.TokenPairs)
 	for _, idx := range indexers {
 		idx.SetConfigChangeNotifier(c.Notify)
 	}
@@ -345,6 +350,7 @@ func newHTTPAPI(
 	opStore *datastore.OperationStore,
 	healthAgg *monitor.HealthAggregator,
 	operational *monitor.OperationalHealthMonitor,
+	syncComputer *monitor.SyncComputer,
 	bridgeConfig *bridgeconfig.Collector,
 	logger *slog.Logger,
 ) *echo.Echo {
@@ -363,8 +369,6 @@ func newHTTPAPI(
 	} else {
 		logger.Info("CORS disabled, no allowed origins configured")
 	}
-	bridgeStateStore := datastore.NewBridgeStateStore(store)
-	syncComputer := monitor.NewSyncComputer(bridgeStateStore, logger)
 	symbolResolver := tokensymbol.New(cfg.N3RPCEndpoints, cfg.NeoXRPCEndpoints)
 	handler := api.NewHandler(store, opStore, healthAgg, syncComputer, symbolResolver)
 	handler.SetOperationalHealth(operational)
