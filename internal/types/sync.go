@@ -52,12 +52,20 @@ type DirectionalInstanceSync struct {
 	// and the status is unknown (MISSING_STATE), never synced.
 	DstSynthetic bool `json:"dst_synthetic,omitempty"`
 	// The source / destination state is the one the token's registration
-	// initialised (nonce 0, zero root, #69): its block number and observed
-	// time are the registration transaction's on that side's chain, and no
-	// request (source) or relay (destination) has happened yet. The first
-	// transfer clears it.
+	// initialised (nonce 0, zero root): no request (source) or relay
+	// (destination) has happened on that side yet. The first transfer clears
+	// it. *_initial_evidence says how it is known.
 	SrcInitial bool `json:"src_initial,omitempty"`
 	DstInitial bool `json:"dst_initial,omitempty"`
+	// Present only with *_initial. registration_event: the side's indexed
+	// TokenRegister (#69); *_block_number and *_observed_at are the
+	// registration transaction's on that side's chain. contract_state: no
+	// registration event is indexed for the side, and the latest fresh,
+	// consistent read of both token bridges (GET /bridges/config) shows it
+	// at nonce 0 with the zero root (#72); the registration's block and time
+	// are unknown, so *_block_number and *_observed_at are absent.
+	SrcInitialEvidence string `json:"src_initial_evidence,omitempty" enums:"registration_event,contract_state"`
+	DstInitialEvidence string `json:"dst_initial_evidence,omitempty" enums:"registration_event,contract_state"`
 	// Side metadata is present only when the corresponding state has been observed.
 	SrcBlockNumber *uint64               `json:"src_block_number,omitempty"`
 	DstBlockNumber *uint64               `json:"dst_block_number,omitempty"`

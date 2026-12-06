@@ -83,13 +83,18 @@ type ChainState struct {
 	// The state the token's registration initialised (nonce 0, zero root):
 	// block, transaction and time are the registration's, and no request or
 	// relay has happened on this side yet (#69).
-	Initial     bool      `json:"initial,omitempty"`
-	Nonce       uint64    `json:"nonce"`
-	Root        *string   `json:"root,omitempty"`
-	BlockNumber uint64    `json:"block_number"`
-	TxHash      string    `json:"tx_hash"`
-	ObservedAt  time.Time `json:"observed_at"` // block timestamp
-	IndexedAt   time.Time `json:"indexed_at"`  // backend time
+	Initial bool `json:"initial,omitempty"`
+	// Filled at read time for a side with no stored state, from a fresh,
+	// consistent contract read of its token bridge at nonce 0 with the zero
+	// root (#72). Never stored: the registration's block and time are
+	// unknown.
+	ContractRead bool      `json:"-"`
+	Nonce        uint64    `json:"nonce"`
+	Root         *string   `json:"root,omitempty"`
+	BlockNumber  uint64    `json:"block_number"`
+	TxHash       string    `json:"tx_hash"`
+	ObservedAt   time.Time `json:"observed_at"` // block timestamp
+	IndexedAt    time.Time `json:"indexed_at"`  // backend time
 }
 
 // DirectionalBridgeState represents the aggregate latest state for a specific
