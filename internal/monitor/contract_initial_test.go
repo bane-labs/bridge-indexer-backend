@@ -80,6 +80,10 @@ func TestContractInitialSafeguards(t *testing.T) {
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
 		"N3 deposit root set": {func(p *types.TokenPair) { p.NeoN3.ContractState.DepositState.Root = "0x" + "01" + zeroHexRoot[4:] },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
+		// Both states of N3 -> Neo X moved and nothing is stored: no row.
+		"N3 -> Neo X used on both chains": {func(p *types.TokenPair) {
+			p.NeoN3.ContractState.DepositState.Nonce, p.NeoX.ContractState.DepositState.Nonce = 1, 1
+		}, map[string]types.DirectionalSyncReason{"neo_x": types.DirectionalSyncReasonSynced}},
 		"root not 32 bytes": {func(p *types.TokenPair) { p.NeoX.ContractState.WithdrawalState.Root = "0x00" },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonSynced, "neo_x": types.DirectionalSyncReasonMissingState}},
 	} {

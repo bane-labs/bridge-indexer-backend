@@ -78,7 +78,7 @@ func (revert) ErrorCode() int         { return 3 }
 func (revert) ErrorData() interface{} { return "0x" }
 
 // The collector confirms an unused registered pair for the shared sync
-// computation once connected (#72). Synthetic chains: one token registered
+// computation once connected, from its latest refresh (#72). Synthetic chains: one token registered
 // on both, both token bridges at nonce 0 with the zero root, every other
 // getter failing; nothing is stored.
 func TestConnectBridgeConfigConfirmsUnusedPairs(t *testing.T) {
@@ -129,12 +129,14 @@ func TestConnectBridgeConfigConfirmsUnusedPairs(t *testing.T) {
 		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { types.SetTokenAmountDecimals(nil) })
-	c.Refresh(context.Background())
+	// Connected before the first refresh, as at startup: nothing is
+	// confirmed until a refresh has read the pair.
 	sc := monitor.NewSyncComputer(datastore.NewBridgeStateStore(memStore(t)), nil)
-	if rows, err := sc.ComputeAll(); err != nil || len(rows) != 0 {
-		t.Fatalf("before connecting: %v %+v", err, rows)
-	}
 	connectBridgeConfig(c, sc)
+	if rows, err := sc.ComputeAll(); err != nil || len(rows) != 0 {
+		t.Fatalf("before the first refresh: %v %+v", err, rows)
+	}
+	c.Refresh(context.Background())
 	rows, err := sc.ComputeAll()
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("%v %+v (pairs %+v)", err, rows, c.TokenPairs())
