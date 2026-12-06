@@ -107,6 +107,10 @@ func New(chains Chains, logger *slog.Logger) *Collector {
 // Snapshot returns the latest snapshot. Callers must not modify it.
 func (c *Collector) Snapshot() *types.BridgeConfig { return c.snap.Load() }
 
+// TokenPairs returns the latest snapshot's token pairs, with their
+// consistency. Callers must not modify them. No chain call is made.
+func (c *Collector) TokenPairs() []types.TokenPair { return c.snap.Load().Token.Pairs }
+
 type pendingEvent struct {
 	height   uint64
 	attempts int

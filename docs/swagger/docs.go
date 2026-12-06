@@ -17,7 +17,7 @@ const docTemplate = `{
     "paths": {
         "/bridges/config": {
             "get": {
-                "description": "Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state\ntheir configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests\nnever call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays\nthe pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after\na failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,\nkind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X\nvalues of one refresh are read at one block; N3 values at the stated height or later; the two chains are\nnever read atomically together. execution_window is the current setting: each message's recorded deadline\nstays authoritative. Always 200 once the server runs; before the first refresh every read is pending.",
+                "description": "Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state\ntheir configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests\nnever call a chain. Contract-read state is not indexed state. It is used only to confirm unused\nregistered token sides in /sync/instances and /health (#72), and to derive amount formats of unlisted\ntoken pairs in /operations and /sync/instances (#68); /health stays the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after\na failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,\nkind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X\nvalues of one refresh are read at one block; N3 values at the stated height or later; the two chains are\nnever read atomically together. execution_window is the current setting: each message's recorded deadline\nstays authoritative. Always 200 once the server runs; before the first refresh every read is pending.",
                 "produces": [
                     "application/json"
                 ],
@@ -301,7 +301,7 @@ const docTemplate = `{
         },
         "/sync/instances": {
             "get": {
-                "description": "Returns directional sync status derived from persisted source/destination bridge state",
+                "description": "Returns directional sync status derived from persisted source/destination bridge state. A token side\nwith no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when\nits pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the\nregistration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state\nand no block or time (#72). A pair whose sides name each other stays listed while its read is stale or\nfailed, with its unconfirmed directions unknown (MISSING_STATE). Requests never call a chain.",
                 "produces": [
                     "application/json"
                 ],
@@ -1276,6 +1276,13 @@ const docTemplate = `{
                 "dst_initial": {
                     "type": "boolean"
                 },
+                "dst_initial_evidence": {
+                    "type": "string",
+                    "enum": [
+                        "registration_event",
+                        "contract_state"
+                    ]
+                },
                 "dst_nonce": {
                     "type": "integer"
                 },
@@ -1310,8 +1317,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "src_initial": {
-                    "description": "The source / destination state is the one the token's registration\ninitialised (nonce 0, zero root, #69): its block number and observed\ntime are the registration transaction's on that side's chain, and no\nrequest (source) or relay (destination) has happened yet. The first\ntransfer clears it.",
+                    "description": "The source / destination state is the one the token's registration\ninitialised (nonce 0, zero root): no request (source) or relay\n(destination) has happened on that side yet. The first transfer clears\nit. *_initial_evidence says how it is known.",
                     "type": "boolean"
+                },
+                "src_initial_evidence": {
+                    "description": "Present only with *_initial. registration_event: the side's indexed\nTokenRegister (#69); *_block_number and *_observed_at are the\nregistration transaction's on that side's chain. contract_state: no\nregistration event is indexed for the side, and the latest fresh,\nconsistent read of both token bridges (GET /bridges/config) shows it\nat nonce 0 with the zero root (#72); the registration's block and time\nare unknown, so *_block_number and *_observed_at are absent.",
+                    "type": "string",
+                    "enum": [
+                        "registration_event",
+                        "contract_state"
+                    ]
                 },
                 "src_nonce": {
                     "type": "integer"

@@ -588,13 +588,24 @@ A token pair is listed in `GET /sync/instances`, and covered by health, from its
   - Neo X: the Neo X → N3 source (withdrawal state) and the N3 → Neo X destination (deposit state).
 
   They are raised like any state, so a state already at a higher nonce is kept. They are written in the checkpoint transaction, never as lifecycle facts.
-- **API:** the states carry `initial`, exposed as `src_initial` / `dst_initial`. The side's block and time are its registration's, and no request (source) or relay (destination) has happened on it yet.
+- **API:** the states carry `initial`, exposed as `src_initial` / `dst_initial`: no request (source) or relay (destination) has happened on the side yet. `src_initial_evidence` / `dst_initial_evidence` say how this is known:
+  - `registration_event`: the side's `TokenRegister` was indexed. Its block and time are the registration's.
+  - `contract_state`: confirmed from contract state (#72, below). The registration's block and time are unknown, so they are absent, never substituted. Clients should show this as "registration confirmed by contract state, block not indexed", not as a registration at an unavailable block.
   - Both chains registered: both directions are `synced` at nonce 0 with equal zero roots, and the operation list is empty.
   - One chain registered: the other side is missing (`MISSING_STATE`). A token bridge registers paused on both chains, so health raises no issue while it is paused.
   - The first transfer raises the nonce and clears the flag.
 - **Nonce 0 means no operation:** a token bridge's first operation gets nonce 1 on both chains (N3 increments before hashing; Neo X uses `state.nonce + 1`; a relay sets the last relayed nonce). The flag states it explicitly, so clients need not infer it.
-- **Registrations before this version:** a registration indexed by an earlier version is not re-read. If such a pair has had no transfer yet, it appears at its first transfer, as before. Recovery of the registration's range also stores it. No chain replay is needed otherwise.
-  - **One chain registered before, the other after:** only the later registration is stored, so both directions appear with the earlier chain's side missing (`MISSING_STATE`). While the token is paused that raises no health issue. Once it is unpaused, health reports `sync_state_missing` (overall `unknown`) for a direction until its first transfer completes on that side. For Neo X → N3 that is the first withdrawal relayed to N3. Recovery of the earlier registration's range stores it and clears this.
+- **Registrations no indexed event covers (#72):** for example, one indexed before this version, which is not re-read. Read time fills them in from contract state, without replay or database writes. For `/sync/instances` and health, a token side with **no stored state** is the registration's initial state when:
+  - **Fresh, consistent read:** the pair's latest read in `GET /bridges/config` is `consistent`, meaning both sides were read fresh in their chain's latest refresh and name each other.
+  - **Untouched side:** that side's own token bridge state reads nonce 0 and the 32-byte zero root, as `registerToken` set it.
+
+  The rules:
+  - **Stored sides are never replaced.**
+  - **Only untouched sides are filled.** A side reading anything else is not filled; its operations are indexed.
+  - **Stale or incomplete reads confirm nothing.** For example, while a chain's reads fail, those sides stay missing (`MISSING_STATE`). After a restart, before the first configuration refresh, a pair known only from contract reads is not listed until its first read.
+  - **A known pair stays listed.** A pair whose identity is known (both sides' last-read configurations name each other, fixed at registration) is listed even while its read is stale. Its unconfirmed directions are `unknown` (`MISSING_STATE`), and health reports them (`sync_state_missing` while unpaused) instead of the pair disappearing. A pair whose sides were never read, or name other tokens, is not listed from contract state.
+  - **Result:** a registered pair with no operations is synced at nonce 0, whichever chain registered before or after this version. A pair with no stored state at all is listed from the read.
+- **Recovery:** recovery of a registration's range still stores the event, with its block and time.
 - **Recovery counts:** registrations are stored from a recovery batch's `Registrations`, not counted among its lifecycle `observations` (manifest and verifier statistics).
 
 ### Destination completions and the source checkpoint (#61)
