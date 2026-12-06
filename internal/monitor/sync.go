@@ -168,13 +168,17 @@ func initialEvidence(cs *types.ChainState) string {
 
 // withContractInitialSides completes token instances from contract-read
 // state (#72), for registrations no indexed event covers (e.g. indexed
-// before #69). Only a pair read consistent in its latest refresh counts:
-// both sides fresh in their chain's latest refresh and naming each other,
-// so stale or incomplete evidence never makes a direction synced. A side
-// with no stored state is filled only when its own token bridge state reads
-// nonce 0 and the zero root, as registerToken set it: no operation since.
-// Stored sides are never replaced. An instance with no stored state is
-// added when a side is filled. Nothing is written.
+// before #69).
+//
+// A pair whose identity is known is always listed: both sides' last-read
+// configurations name each other, which registration fixes. A side with no
+// stored state is filled (confirmed) only from the pair's latest read when
+// that read is consistent (both sides fresh in their chain's latest refresh
+// and naming each other) and the side's own token bridge state reads nonce 0
+// with the zero root, as registerToken set it. Otherwise it stays missing,
+// so a stale or failed read leaves the direction unknown (MISSING_STATE)
+// instead of hiding the pair or confirming anything. Stored sides are never
+// replaced, and nothing is written.
 func withContractInitialSides(states []types.DirectionalBridgeState, pairs []types.TokenPair) []types.DirectionalBridgeState {
 	norm := func(t string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "0x")) }
 	index := map[string]int{}
@@ -183,9 +187,16 @@ func withContractInitialSides(states []types.DirectionalBridgeState, pairs []typ
 	}
 	for _, p := range pairs {
 		n3, x := p.NeoN3, p.NeoX
-		if p.Consistency != "consistent" || n3 == nil || x == nil || n3.Read.Status != "fresh" || x.Read.Status != "fresh" ||
-			n3.ContractState == nil || x.ContractState == nil {
-			continue
+		if n3 == nil || x == nil || n3.Config == nil || x.Config == nil ||
+			norm(n3.Config.CounterpartToken) != norm(x.Token) || norm(x.Config.CounterpartToken) != norm(n3.Token) {
+			continue // identity not known
+		}
+		confirmed := p.Consistency == "consistent" && n3.Read.Status == "fresh" && x.Read.Status == "fresh" &&
+			n3.ContractState != nil && x.ContractState != nil
+		var n3State types.TokenN3State
+		var xState types.NeoXBridgeState
+		if confirmed {
+			n3State, xState = *n3.ContractState, *x.ContractState
 		}
 		n3Token, xToken := norm(n3.Token), norm(x.Token)
 		for _, d := range []struct {
@@ -193,27 +204,23 @@ func withContractInitialSides(states []types.DirectionalBridgeState, pairs []typ
 			srcState, dstState           types.ContractChainState
 		}{
 			// N3 deposit state: outgoing; Neo X deposit state: incoming.
-			{"neo_n3", "neo_x", n3Token, xToken, n3.ContractState.DepositState, x.ContractState.DepositState},
+			{"neo_n3", "neo_x", n3Token, xToken, n3State.DepositState, xState.DepositState},
 			// Neo X withdrawal state: outgoing; N3 withdrawal state: incoming.
-			{"neo_x", "neo_n3", xToken, n3Token, x.ContractState.WithdrawalState, n3.ContractState.WithdrawalState},
+			{"neo_x", "neo_n3", xToken, n3Token, xState.WithdrawalState, n3State.WithdrawalState},
 		} {
 			id := datastore.BuildInstanceID(string(types.BridgeTypeToken), d.src, d.dst, &d.srcToken, &d.dstToken)
-			fillSrc, fillDst := untouched(d.srcState), untouched(d.dstState)
 			i, ok := index[id]
 			if !ok {
-				if !fillSrc && !fillDst {
-					continue
-				}
 				srcToken, dstToken := d.srcToken, d.dstToken
 				states = append(states, types.DirectionalBridgeState{InstanceID: id, BridgeType: types.BridgeTypeToken,
 					SrcChain: d.src, DstChain: d.dst, SrcToken: &srcToken, DstToken: &dstToken})
 				i = len(states) - 1
 				index[id] = i
 			}
-			if states[i].SourceState == nil && fillSrc {
+			if states[i].SourceState == nil && confirmed && untouched(d.srcState) {
 				states[i].SourceState = contractInitial()
 			}
-			if states[i].DestState == nil && fillDst {
+			if states[i].DestState == nil && confirmed && untouched(d.dstState) {
 				states[i].DestState = contractInitial()
 			}
 		}

@@ -287,7 +287,8 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 // @Description  with no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when
 // @Description  its pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the
 // @Description  registration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state
-// @Description  and no block or time (#72). Requests never call a chain.
+// @Description  and no block or time (#72). A pair whose sides name each other stays listed while its read is stale or
+// @Description  failed, with its unconfirmed directions unknown (MISSING_STATE). Requests never call a chain.
 // @Tags         sync
 // @Produce      json
 // @Success      200  {array}   types.DirectionalInstanceSync

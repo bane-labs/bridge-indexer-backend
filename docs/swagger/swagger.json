@@ -298,7 +298,7 @@
         },
         "/sync/instances": {
             "get": {
-                "description": "Returns directional sync status derived from persisted source/destination bridge state. A token side\nwith no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when\nits pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the\nregistration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state\nand no block or time (#72). Requests never call a chain.",
+                "description": "Returns directional sync status derived from persisted source/destination bridge state. A token side\nwith no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when\nits pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the\nregistration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state\nand no block or time (#72). A pair whose sides name each other stays listed while its read is stale or\nfailed, with its unconfirmed directions unknown (MISSING_STATE). Requests never call a chain.",
                 "produces": [
                     "application/json"
                 ],

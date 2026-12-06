@@ -603,6 +603,7 @@ A token pair is listed in `GET /sync/instances`, and covered by health, from its
   - **Stored sides are never replaced.**
   - **Only untouched sides are filled.** A side reading anything else is not filled; its operations are indexed.
   - **Stale or incomplete reads confirm nothing.** For example, after a restart before the first configuration refresh, or while a chain's reads fail, those sides stay missing (`MISSING_STATE`).
+  - **A known pair stays listed.** A pair whose identity is known (both sides' last-read configurations name each other, fixed at registration) is listed even while its read is stale. Its unconfirmed directions are `unknown` (`MISSING_STATE`), and health reports them (`sync_state_missing` while unpaused) instead of the pair disappearing. A pair whose sides were never read, or name other tokens, is not listed from contract state.
   - **Result:** a registered pair with no operations is synced at nonce 0, whichever chain registered before or after this version. A pair with no stored state at all is listed from the read.
 - **Recovery:** recovery of a registration's range still stores the event, with its block and time.
 - **Recovery counts:** registrations are stored from a recovery batch's `Registrations`, not counted among its lifecycle `observations` (manifest and verifier statistics).

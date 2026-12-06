@@ -2163,7 +2163,8 @@ paths:
         with no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when
         its pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the
         registration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state
-        and no block or time (#72). Requests never call a chain.
+        and no block or time (#72). A pair whose sides name each other stays listed while its read is stale or
+        failed, with its unconfirmed directions unknown (MISSING_STATE). Requests never call a chain.
       produces:
       - application/json
       responses:

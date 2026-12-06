@@ -61,29 +61,38 @@ func TestUnusedRegisteredPairConfirmedFromContractState(t *testing.T) {
 	}
 }
 
-// Only a fresh, consistent pair read counts, and a side is filled only when
-// its own token bridge state is untouched.
+// A pair whose identity is known (both configurations name each other) is
+// always listed. Only a fresh, consistent pair read confirms a side, and
+// only when that side's own token bridge state is untouched; any other side
+// stays unknown (MISSING_STATE).
 func TestContractInitialSafeguards(t *testing.T) {
+	unknown := map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonMissingState}
 	for name, tc := range map[string]struct {
 		edit func(p *types.TokenPair)
 		want map[string]types.DirectionalSyncReason // by source chain; absent: no row
 	}{
-		"stale N3 side":               {func(p *types.TokenPair) { p.NeoN3.Read.Status = "stale"; p.Consistency = "unknown" }, nil},
-		"stale but marked consistent": {func(p *types.TokenPair) { p.NeoX.Read.Status = "stale" }, nil},
+		"stale N3 side":               {func(p *types.TokenPair) { p.NeoN3.Read.Status = "stale"; p.Consistency = "unknown" }, unknown},
+		"stale but marked consistent": {func(p *types.TokenPair) { p.NeoX.Read.Status = "stale" }, unknown},
 		"not consistent": {func(p *types.TokenPair) {
 			p.Consistency, p.ConsistencyReason = "unknown", "neo_x_registry_not_fresh_complete"
+		}, unknown},
+		"marked mismatch": {func(p *types.TokenPair) { p.Consistency = "mismatch" }, unknown},
+		"one side unread": {func(p *types.TokenPair) { p.NeoX.ContractState = nil }, unknown},
+		// Identity not known: nothing to list.
+		"names another token": {func(p *types.TokenPair) {
+			p.NeoX.Config.CounterpartToken = "0x57d1761945697a2257be76b756dcc9c19b512ff1"
 		}, nil},
-		"mismatch":        {func(p *types.TokenPair) { p.Consistency = "mismatch" }, nil},
-		"one side unread": {func(p *types.TokenPair) { p.NeoX.ContractState = nil }, nil},
+		"never read":    {func(p *types.TokenPair) { p.NeoN3.Config, p.NeoN3.ContractState = nil, nil }, nil},
+		"one side only": {func(p *types.TokenPair) { p.NeoX = nil }, nil},
 		// The N3 deposit state moved: N3 -> Neo X keeps only its Neo X side.
 		"N3 deposit used": {func(p *types.TokenPair) { p.NeoN3.ContractState.DepositState.Nonce = 1 },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
 		"N3 deposit root set": {func(p *types.TokenPair) { p.NeoN3.ContractState.DepositState.Root = "0x" + "01" + zeroHexRoot[4:] },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
-		// Both states of N3 -> Neo X moved and nothing is stored: no row.
+		// Both states of N3 -> Neo X moved and nothing is stored: listed, unknown.
 		"N3 -> Neo X used on both chains": {func(p *types.TokenPair) {
 			p.NeoN3.ContractState.DepositState.Nonce, p.NeoX.ContractState.DepositState.Nonce = 1, 1
-		}, map[string]types.DirectionalSyncReason{"neo_x": types.DirectionalSyncReasonSynced}},
+		}, map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
 		"root not 32 bytes": {func(p *types.TokenPair) { p.NeoX.ContractState.WithdrawalState.Root = "0x00" },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonSynced, "neo_x": types.DirectionalSyncReasonMissingState}},
 	} {
@@ -96,12 +105,46 @@ func TestContractInitialSafeguards(t *testing.T) {
 				t.Fatalf("rows: %+v", rows)
 			}
 			for src, reason := range tc.want {
-				if r := instance(t, rows, src); r.Reason != reason {
+				r := instance(t, rows, src)
+				if r.Reason != reason || reason == types.DirectionalSyncReasonMissingState && (r.Status != types.DirectionalSyncStatusUnknown || r.SrcInitial && r.DstInitial) {
 					t.Fatalf("%s: %+v", src, r)
 				}
 			}
 		})
 	}
+}
+
+// #72 review: a pair known only from contract reads (neither registration
+// stored) stays listed when a refresh becomes stale; its directions turn
+// unknown and health reports them, instead of the pair disappearing.
+func TestContractOnlyPairStaysVisibleWhenStale(t *testing.T) {
+	f := newHealthFixture(t)
+	p := contractPair()
+	p.NeoN3.ContractState.Paused, p.NeoX.ContractState.Paused = false, false
+	current := p
+	f.m.sync.SetTokenPairs(func() []types.TokenPair { return []types.TokenPair{current} })
+	expect(t, f.eval(), types.OperationalHealthy)
+	rows, err := f.m.sync.ComputeAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := instance(t, rows, "neo_n3"); out.Status != types.DirectionalSyncStatusSynced {
+		t.Fatalf("fresh: %+v", out)
+	}
+
+	stale := contractPair()
+	stale.NeoN3.ContractState.Paused, stale.NeoX.ContractState.Paused = false, false
+	stale.NeoX.Read.Status, stale.Consistency = "stale", "unknown"
+	current = stale
+	if rows, err = f.m.sync.ComputeAll(); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"neo_n3", "neo_x"} {
+		if r := instance(t, rows, src); r.Status != types.DirectionalSyncStatusUnknown || r.Reason != types.DirectionalSyncReasonMissingState || r.SrcInitial || r.DstInitial {
+			t.Fatalf("stale %s: %+v", src, r)
+		}
+	}
+	expect(t, f.eval(), types.OperationalUnknown, "sync_state_missing", "sync_state_missing")
 }
 
 // Stored sides are never replaced: an indexed registration keeps its block

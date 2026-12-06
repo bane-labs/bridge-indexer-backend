@@ -85,6 +85,7 @@ func TestConnectBridgeConfigConfirmsUnusedPairs(t *testing.T) {
 	n3Token, _ := util.Uint160DecodeStringLE("ef4073a0f2b305a38ec4050e4d3d28bc40ea63f5")
 	xToken := common.HexToAddress("0xc28736dc83f4fd43d6fb832fd93c3ee7bb26828f")
 	down := errors.New("down")
+	neoXDown := false
 	zero := stackitem.NewByteArray(make([]byte, 32))
 	state := func() stackitem.Item { return stackitem.NewArray([]stackitem.Item{stackitem.Make(0), zero}) }
 	sel := func(sig string) []byte { return crypto.Keccak256([]byte(sig))[:4] }
@@ -106,7 +107,12 @@ func TestConnectBridgeConfigConfirmsUnusedPairs(t *testing.T) {
 			}
 			return &result.Invoke{State: "HALT", Stack: []stackitem.Item{it}}, nil
 		},
-		NeoXBlock: func(context.Context) (uint64, error) { return 500, nil },
+		NeoXBlock: func(context.Context) (uint64, error) {
+			if neoXDown {
+				return 0, down
+			}
+			return 500, nil
+		},
 		NeoXCall: func(_ context.Context, _ common.Address, data []byte, _ *big.Int) ([]byte, error) {
 			switch {
 			case bytes.HasPrefix(data, sel("registeredTokens(uint256)")):
@@ -145,6 +151,18 @@ func TestConnectBridgeConfigConfirmsUnusedPairs(t *testing.T) {
 		if r.Status != types.DirectionalSyncStatusSynced || !r.SrcInitial || !r.DstInitial ||
 			r.SrcInitialEvidence != "contract_state" || r.DstInitialEvidence != "contract_state" || r.SrcBlockNumber != nil || r.DstObservedAt != nil {
 			t.Fatalf("%+v", r)
+		}
+	}
+
+	// A refresh whose Neo X reads fail: the pair stays listed, unconfirmed.
+	neoXDown = true
+	c.Refresh(context.Background())
+	if rows, err = sc.ComputeAll(); err != nil || len(rows) != 2 {
+		t.Fatalf("after a stale refresh: %v %+v", err, rows)
+	}
+	for _, r := range rows {
+		if r.Status != types.DirectionalSyncStatusUnknown || r.Reason != types.DirectionalSyncReasonMissingState || r.SrcInitial || r.DstInitial {
+			t.Fatalf("after a stale refresh: %+v", r)
 		}
 	}
 }
