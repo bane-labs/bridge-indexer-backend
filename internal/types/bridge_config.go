@@ -5,8 +5,9 @@ import "time"
 // BridgeConfig is GET /bridges/config: the bridge contracts' configuration
 // and the contract-read state their configuration getters return, on both
 // chains (#63). It is a snapshot a scheduled collector refreshes; requests
-// never call a chain. Contract-read state is distinct from the indexed state
-// of /sync/instances and the pause assessment of /health.
+// never call a chain. Contract-read state is not indexed state; /sync/instances
+// and /health use it only to confirm unused registered token sides (#72) and
+// derive unlisted token amount formats (#68).
 type BridgeConfig struct {
 	APIVersion             string               `json:"api_version" enums:"v1"`
 	RefreshIntervalSeconds int                  `json:"refresh_interval_seconds"`

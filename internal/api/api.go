@@ -283,7 +283,11 @@ func (h *Handler) GetOperationByNonce(c echo.Context) error {
 
 // GetSyncInstances godoc
 // @Summary      List per-instance directional sync
-// @Description  Returns directional sync status derived from persisted source/destination bridge state
+// @Description  Returns directional sync status derived from persisted source/destination bridge state. A token side
+// @Description  with no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when
+// @Description  its pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the
+// @Description  registration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state
+// @Description  and no block or time (#72). Requests never call a chain.
 // @Tags         sync
 // @Produce      json
 // @Success      200  {array}   types.DirectionalInstanceSync
@@ -378,8 +382,9 @@ func (h *Handler) GetRecoveryVerification(c echo.Context) error {
 // @Summary      Bridge contract configuration and contract-read state
 // @Description  Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state
 // @Description  their configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests
-// @Description  never call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays
-// @Description  the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after
+// @Description  never call a chain. Contract-read state is not indexed state; /sync/instances and /health use it only to
+// @Description  confirm unused registered token sides (#72) and derive unlisted token amount formats (#68), and /health
+// @Description  stays the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after
 // @Description  a failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,
 // @Description  kind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X
 // @Description  values of one refresh are read at one block; N3 values at the stated height or later; the two chains are

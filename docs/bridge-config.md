@@ -11,7 +11,10 @@
 
   So a newly registered token appears shortly after the indexer reaches its registration block, not up to 5 minutes later. One exception: Neo X `setNativeBridge` emits no event, so the native bridge's one-time setup is seen by the scheduled refresh. Each chain has its own 2-minute limit per refresh, so an outage of one chain does not fail the other. Requests only read the snapshot and never call a chain.
 - **Persistence.** None. After a restart every read is `pending` until the first refresh.
-- **Other endpoints.** `/health` and the indexed state are unchanged. The one link: an `amount_format` derived for a token pair without a configured entry (see [amount format](amount-format.md#pairs-not-in-the-table)) comes from this snapshot, so `/operations` and `/sync/instances` show it from the first refresh after startup. Contract-read state is not indexed state: `/sync/instances` stays the indexed relay view and `/health` the pause and relay assessment.
+- **Other endpoints.** The indexed state is unchanged, and contract-read state is not indexed state. Two links use this snapshot, both from the first refresh after startup:
+  - **Amount formats:** an `amount_format` derived for a token pair without a configured entry (see [amount format](amount-format.md#pairs-not-in-the-table)) is shown on `/operations` and `/sync/instances`.
+  - **Unused registered token sides (#72):** a token side with no stored state, whose pair's latest read is `consistent` and whose own token bridge reads nonce 0 with the zero root, is shown by `/sync/instances` and `/health` as the registration's initial state (`*_initial_evidence: contract_state`, no block or time). See [operation lifecycle](operation-lifecycle.md#token-pairs-from-their-registration-69).
+  - `/health` stays the pause and relay assessment.
 - **Calls per refresh.** With today's two token pairs:
   - N3: 8 invocations (`getNativeBridge`, `getMessageBridge` with `isPaused`, `sendingIsPaused` and `executingIsPaused`, `getRegisteredTokens`, `getTokenBridge` × 2), plus `getblockcount` once per configured N3 endpoint.
   - Neo X: 9 calls (`eth_blockNumber`, `nativeBridge()`, `messageBridgeState()`, `executionManager()`, `registeredTokens(0..2)`, `tokenBridges` × 2).

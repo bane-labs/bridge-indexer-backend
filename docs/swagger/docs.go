@@ -17,7 +17,7 @@ const docTemplate = `{
     "paths": {
         "/bridges/config": {
             "get": {
-                "description": "Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state\ntheir configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests\nnever call a chain. Contract-read state is not the indexed state of /sync/instances, and /health stays\nthe pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after\na failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,\nkind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X\nvalues of one refresh are read at one block; N3 values at the stated height or later; the two chains are\nnever read atomically together. execution_window is the current setting: each message's recorded deadline\nstays authoritative. Always 200 once the server runs; before the first refresh every read is pending.",
+                "description": "Configuration of the native, token and message bridges on Neo N3 and Neo X, and the contract-read state\ntheir configuration getters return, from a snapshot refreshed at startup and every 5 minutes. Requests\nnever call a chain. Contract-read state is not indexed state; /sync/instances and /health use it only to\nconfirm unused registered token sides (#72) and derive unlisted token amount formats (#68), and /health\nstays the pause and relay assessment. Each section has its own read: fresh, stale (last good values kept after\na failed refresh), unavailable or pending. Amounts are exact integer strings with their asset (chain,\nkind, contract) and decimals; a symbol never identifies an asset, and unknown metadata is null. Neo X\nvalues of one refresh are read at one block; N3 values at the stated height or later; the two chains are\nnever read atomically together. execution_window is the current setting: each message's recorded deadline\nstays authoritative. Always 200 once the server runs; before the first refresh every read is pending.",
                 "produces": [
                     "application/json"
                 ],
@@ -301,7 +301,7 @@ const docTemplate = `{
         },
         "/sync/instances": {
             "get": {
-                "description": "Returns directional sync status derived from persisted source/destination bridge state",
+                "description": "Returns directional sync status derived from persisted source/destination bridge state. A token side\nwith no stored state is filled from the bridge configuration snapshot (GET /bridges/config) only when\nits pair's latest read is consistent and that side's token bridge reads nonce 0 with the zero root: the\nregistration's initial state, reported with src_initial_evidence / dst_initial_evidence contract_state\nand no block or time (#72). Requests never call a chain.",
                 "produces": [
                     "application/json"
                 ],
