@@ -71,14 +71,18 @@ func TestContractInitialSafeguards(t *testing.T) {
 		edit func(p *types.TokenPair)
 		want map[string]types.DirectionalSyncReason // by source chain; absent: no row
 	}{
-		"stale N3 side":               {func(p *types.TokenPair) { p.NeoN3.Read.Status = "stale"; p.Consistency = "unknown" }, unknown},
-		"stale but marked consistent": {func(p *types.TokenPair) { p.NeoX.Read.Status = "stale" }, unknown},
+		"stale N3 side":                  {func(p *types.TokenPair) { p.NeoN3.Read.Status = "stale"; p.Consistency = "unknown" }, unknown},
+		"stale but marked consistent":    {func(p *types.TokenPair) { p.NeoX.Read.Status = "stale" }, unknown},
+		"stale N3 but marked consistent": {func(p *types.TokenPair) { p.NeoN3.Read.Status = "stale" }, unknown},
 		"not consistent": {func(p *types.TokenPair) {
 			p.Consistency, p.ConsistencyReason = "unknown", "neo_x_registry_not_fresh_complete"
 		}, unknown},
 		"marked mismatch": {func(p *types.TokenPair) { p.Consistency = "mismatch" }, unknown},
 		"one side unread": {func(p *types.TokenPair) { p.NeoX.ContractState = nil }, unknown},
 		// Identity not known: nothing to list.
+		"N3 names another token": {func(p *types.TokenPair) {
+			p.NeoN3.Config.CounterpartToken = "0xe816dee05cf6d0f2a57eb4c489241d8326b5d106"
+		}, nil},
 		"names another token": {func(p *types.TokenPair) {
 			p.NeoX.Config.CounterpartToken = "0x57d1761945697a2257be76b756dcc9c19b512ff1"
 		}, nil},
@@ -93,6 +97,12 @@ func TestContractInitialSafeguards(t *testing.T) {
 		"N3 -> Neo X used on both chains": {func(p *types.TokenPair) {
 			p.NeoN3.ContractState.DepositState.Nonce, p.NeoX.ContractState.DepositState.Nonce = 1, 1
 		}, map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
+		// Only a destination state moved (a relay ahead of indexing): its
+		// direction must not be confirmed synced.
+		"Neo X deposit used": {func(p *types.TokenPair) { p.NeoX.ContractState.DepositState.Nonce = 1 },
+			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonMissingState, "neo_x": types.DirectionalSyncReasonSynced}},
+		"N3 withdrawal used": {func(p *types.TokenPair) { p.NeoN3.ContractState.WithdrawalState.Nonce = 1 },
+			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonSynced, "neo_x": types.DirectionalSyncReasonMissingState}},
 		"root not 32 bytes": {func(p *types.TokenPair) { p.NeoX.ContractState.WithdrawalState.Root = "0x00" },
 			map[string]types.DirectionalSyncReason{"neo_n3": types.DirectionalSyncReasonSynced, "neo_x": types.DirectionalSyncReasonMissingState}},
 	} {
