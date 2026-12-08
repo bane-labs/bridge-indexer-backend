@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -24,10 +25,14 @@ import (
 // chain. Synthetic: every chain call fails, so the reads are unavailable.
 func TestGetBridgeConfig(t *testing.T) {
 	e, h, _ := setup(t)
+	RegisterMCP(e, h, nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bridges/config", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("without a collector: %d", rec.Code)
+	}
+	if mcp := mcpCall(t, e, "get_bridge_config", "{}"); !mcp.IsError {
+		t.Fatal("MCP config succeeded without a collector")
 	}
 
 	calls := 0
@@ -56,6 +61,11 @@ func TestGetBridgeConfig(t *testing.T) {
 		var out types.BridgeConfig
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
+		}
+		mcp := mcpCall(t, e, "get_bridge_config", "{}")
+		var response struct{ Config types.BridgeConfig }
+		if mcp.IsError || json.Unmarshal(mcp.StructuredContent, &response) != nil || !reflect.DeepEqual(response.Config, out) {
+			t.Fatalf("MCP config differs from REST: %s", mcp.StructuredContent)
 		}
 		return out
 	}

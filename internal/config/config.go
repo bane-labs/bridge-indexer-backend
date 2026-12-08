@@ -19,6 +19,7 @@ type rawConfig struct {
 	NeoXRPCEndpoints             string `mapstructure:"NEOX_RPC_ENDPOINTS"`
 	CORSAllowedOrigins           string `mapstructure:"CORS_ALLOWED_ORIGINS"`
 	CORSAllowCredentials         bool   `mapstructure:"CORS_ALLOW_CREDENTIALS"`
+	MCPEnabled                   bool   `mapstructure:"MCP_ENABLED"`
 	StuckThresholdMinutes        int    `mapstructure:"STUCK_THRESHOLD_MINUTES"`
 	StuckThresholdMessageMinutes int    `mapstructure:"STUCK_THRESHOLD_MESSAGE_MINUTES"`
 	StuckThresholdNativeMinutes  int    `mapstructure:"STUCK_THRESHOLD_NATIVE_MINUTES"`
@@ -62,6 +63,7 @@ type Config struct {
 	NeoXRPCEndpoints      []string
 	CORSAllowedOrigins    []string
 	CORSAllowCredentials  bool
+	MCPEnabled            bool
 	StuckThreshold        time.Duration
 	StuckThresholdMessage time.Duration // 0 = use StuckThreshold for message bridge
 	StuckThresholdNative  time.Duration // 0 = use StuckThreshold for native bridge
@@ -107,6 +109,7 @@ var envKeys = []string{
 	"NEO_N3_RPC_ENDPOINTS",
 	"NEOX_RPC_ENDPOINTS",
 	"CORS_ALLOWED_ORIGINS",
+	"MCP_ENABLED",
 	"CORS_ALLOW_CREDENTIALS",
 	"STUCK_THRESHOLD_MINUTES",
 	"STUCK_THRESHOLD_MESSAGE_MINUTES",
@@ -151,6 +154,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("STUCK_THRESHOLD_MESSAGE_MINUTES", 1440)
 	v.SetDefault("CORS_ALLOWED_ORIGINS", "")
 	v.SetDefault("CORS_ALLOW_CREDENTIALS", false)
+	v.SetDefault("MCP_ENABLED", true)
 	v.SetDefault("SMTP_PORT", 587)
 	v.SetDefault("SERVER_PORT", "8080")
 	v.SetDefault("DB_PATH", "./data/badger")
@@ -233,6 +237,7 @@ func Load(v *viper.Viper) (*Config, error) {
 		NeoXRPCEndpoints:         parseCommaSeparated(raw.NeoXRPCEndpoints),
 		CORSAllowedOrigins:       parseCommaSeparated(raw.CORSAllowedOrigins),
 		CORSAllowCredentials:     raw.CORSAllowCredentials,
+		MCPEnabled:               raw.MCPEnabled,
 		StuckThreshold:           time.Duration(raw.StuckThresholdMinutes) * time.Minute,
 		StuckThresholdMessage:    time.Duration(raw.StuckThresholdMessageMinutes) * time.Minute,
 		StuckThresholdNative:     time.Duration(raw.StuckThresholdNativeMinutes) * time.Minute,

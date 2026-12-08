@@ -46,19 +46,25 @@ type mcpTool struct {
 var mcpTools = []mcpTool{
 	{
 		Name:        "lookup_bridge_operation",
-		Description: "Look up indexed token bridge operations by nonce and direction. Deposit is Neo N3 to Neo X. Withdrawal is Neo X to Neo N3. Missing lifecycle evidence can mean unknown.",
+		Description: "Look up every indexed token pair matching a nonce and direction. Deposit is Neo N3 to Neo X, and withdrawal is Neo X to Neo N3. An empty operations array means no indexed token row matched. Native and message bridges are outside this search. An absent settlementStatus or executionStatus means unknown. Only explicit not_settled or not_executed values are negative results. executionAvailability is not_applicable for token transfers. Legacy status (pending, completed, stuck) is independent of settlement and execution. amount_format may be derived for a newly registered pair outside the static list.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["nonce","direction"],"properties":{"nonce":{"type":"string","pattern":"` + mcpNoncePattern + `"},"direction":{"type":"string","enum":["deposit","withdrawal"]}}}`),
 		Annotations: map[string]bool{"readOnlyHint": true},
 	},
 	{
 		Name:        "get_bridge_sync",
-		Description: "Read directional sync state for indexed bridge instances.",
+		Description: "Compute directional bridge sync from indexed state and the cached bridge configuration. src_initial and dst_initial mark registration state at nonce 0 with a zero root, including unused registered pairs without indexed events. src_initial_evidence and dst_initial_evidence identify registration_event or contract_state. Use get_bridge_config to inspect the contract snapshot. A synthetic destination has status unknown and reason MISSING_STATE. Token symbols are omitted. amount_format may be present, including for a newly registered pair outside the static list.",
 		InputSchema: json.RawMessage(mcpEmptyInput),
 		Annotations: map[string]bool{"readOnlyHint": true},
 	},
 	{
 		Name:        "get_bridge_health",
-		Description: "Read the latest scheduled bridge health snapshot.",
+		Description: "Read the latest scheduled GET /health snapshot without running a health check or calling a chain. Before the first evaluation, overallStatus is unknown and checkedAt is null. Relay counts include Neo X to Neo N3 store-only and result messages until their N3 arrival. Verdicts such as paused and unhealthy are successful results.",
+		InputSchema: json.RawMessage(mcpEmptyInput),
+		Annotations: map[string]bool{"readOnlyHint": true},
+	},
+	{
+		Name:        "get_bridge_config",
+		Description: "Read the cached GET /bridges/config snapshot for the native, token and message bridges on Neo N3 and Neo X. Sections report fresh, stale, unavailable or pending reads. Contract-read state is separate from indexed state. Fresh, consistent token-bridge reads can confirm unused registered sides in sync output and the snapshot can supply amount formats for unlisted pairs. This call does not refresh the snapshot or call a chain.",
 		InputSchema: json.RawMessage(mcpEmptyInput),
 		Annotations: map[string]bool{"readOnlyHint": true},
 	},
@@ -323,13 +329,19 @@ func (h *Handler) callMCPTool(c echo.Context, name string, arguments json.RawMes
 		var operations []Operation
 		operations, err = h.lookupOperations(nonce, types.BridgeTypeToken, direction)
 		data = map[string]any{"operations": operations}
-	case "get_bridge_sync", "get_bridge_health":
+	case "get_bridge_sync", "get_bridge_health", "get_bridge_config":
 		if len(args) != 0 {
 			return mcpToolError("This tool accepts no arguments."), true
 		}
-		if name == "get_bridge_health" {
+		switch name {
+		case "get_bridge_health":
 			data = map[string]any{"health": mcpHealthSnapshot(h.operational.Snapshot())}
-		} else {
+		case "get_bridge_config":
+			if h.bridgeConfig == nil {
+				return mcpToolError("Bridge configuration is unavailable."), true
+			}
+			data = map[string]any{"config": h.bridgeConfig.Snapshot()}
+		case "get_bridge_sync":
 			var instances []types.DirectionalInstanceSync
 			instances, err = h.syncInstances()
 			if instances == nil {

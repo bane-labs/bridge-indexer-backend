@@ -134,7 +134,7 @@ func TestBridgeMCPLifecycleAndReadTools(t *testing.T) {
 			t.Fatalf("bad definition: %+v", tool)
 		}
 	}
-	if !slices.Equal(names, []string{"lookup_bridge_operation", "get_bridge_sync", "get_bridge_health"}) {
+	if !slices.Equal(names, []string{"lookup_bridge_operation", "get_bridge_sync", "get_bridge_health", "get_bridge_config"}) {
 		t.Fatalf("tools: %v", names)
 	}
 	if sync := mcpCall(t, e, "get_bridge_sync", `{}`); string(sync.StructuredContent) != `{"instances":[]}` {

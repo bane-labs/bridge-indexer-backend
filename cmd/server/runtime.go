@@ -375,7 +375,9 @@ func newHTTPAPI(
 	handler.SetOperationalHealth(operational)
 	handler.SetBridgeConfig(bridgeConfig)
 	api.RegisterRoutes(e, handler)
-	api.RegisterMCP(e, handler, cfg.CORSAllowedOrigins)
+	if cfg.MCPEnabled {
+		api.RegisterMCP(e, handler, cfg.CORSAllowedOrigins)
+	}
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 	logger.Info("API routes registered")
 	return e
