@@ -358,6 +358,7 @@ func newHTTPAPI(
 	e.HideBanner = true
 	if len(cfg.CORSAllowedOrigins) > 0 {
 		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+			Skipper:          func(c echo.Context) bool { return c.Request().URL.Path == "/mcp" },
 			AllowOrigins:     cfg.CORSAllowedOrigins,
 			AllowMethods:     []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 			AllowHeaders:     []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept, echo.HeaderAuthorization, echo.HeaderXRequestedWith, "X-Request-Id"},
@@ -374,6 +375,9 @@ func newHTTPAPI(
 	handler.SetOperationalHealth(operational)
 	handler.SetBridgeConfig(bridgeConfig)
 	api.RegisterRoutes(e, handler)
+	if cfg.MCPEnabled {
+		api.RegisterMCP(e, handler, cfg.CORSAllowedOrigins)
+	}
 	e.GET("/swagger/*", echoSwagger.WrapHandler)
 	logger.Info("API routes registered")
 	return e

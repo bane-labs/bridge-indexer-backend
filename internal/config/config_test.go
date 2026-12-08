@@ -12,6 +12,23 @@ func newViper() *viper.Viper {
 	return viper.New()
 }
 
+func TestLoadMCPEnabled(t *testing.T) {
+	setRequiredEnv(t)
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", true}, {"false", false}, {"true", true}} {
+		t.Setenv("MCP_ENABLED", tc.value)
+		cfg, err := Load(newViper())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.MCPEnabled != tc.want {
+			t.Fatalf("MCP_ENABLED=%q: got %t, want %t", tc.value, cfg.MCPEnabled, tc.want)
+		}
+	}
+}
+
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range envKeys {

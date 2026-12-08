@@ -114,6 +114,7 @@ cp .env.example .env
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SERVER_PORT` | `8080` | HTTP server port |
+| `MCP_ENABLED` | `true` | Serve the public, read-only [`/mcp` endpoint](docs/bridge-mcp.md) |
 | `CORS_ALLOWED_ORIGINS` | _(empty — CORS disabled)_ | Comma-separated browser origins allowed for CORS |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Enables credentialed CORS requests; requires non-wildcard allowed origins |
 | `DB_PATH` | `./data/badger` | BadgerDB data directory |
